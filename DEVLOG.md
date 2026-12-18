@@ -194,6 +194,29 @@ an outsider seeing nothing of the group, grants, the definer function.
 - Routes `POST /api/customers/[id]/members` and `DELETE …/members/[memberId]`,
   admin-only; the database's guards come back as 409 in their own words.
 
+## 2026-12-18 — Kamachi's dashboard showed every sensor offline: a query that outgrew its timeout
+
+The customer dashboard said 0 online, 7 offline, no temperatures, while
+each sensor's own page said online. The gap: the dashboard fetched the
+latest reading per sensor by sorting the customer's whole reading
+history newest-first and taking 35, and the readings policy,
+`customer_can_view_sensor(sensor_id)`, was a function called once per
+row. Measured as the customer: 31,475 rows, 9.2 s, past the 8-second
+statement timeout on the authenticated role; Postgres logs confirm the
+cancellations. The loader ignored the error and treated "no readings"
+as offline. The sensor page asks for one sensor, ten rows, and was fine.
+Two months of one customer's data was enough.
+
+Fixed at both ends. The dashboard now reads the per-sensor snapshot
+(`last_reading_id/at/temperature`, kept by the ingest trigger since
+2026-09-10) and asks `readings` for nothing, so it never grows. And the
+readings policy is rewritten as a set membership (`20261218_readings_policy.sql`),
+`sensor_id in (select … where customer_can_view(g.customer_id))`, which
+Postgres evaluates once and hashes: the same query in 198 ms. Same
+meaning as the function, so reports and the sensor page keep their
+scope and lose the per-row cost. Applied live through the Supabase MCP
+and verified as the customer and as an unknown user.
+
 ## 2026-12-18 — Alert emails wait out a grace period, set per customer
 
 Two months of Kamachi showed the email volume was door swings: an alert
