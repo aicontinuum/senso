@@ -194,6 +194,32 @@ an outsider seeing nothing of the group, grants, the definer function.
 - Routes `POST /api/customers/[id]/members` and `DELETE …/members/[memberId]`,
   admin-only; the database's guards come back as 409 in their own words.
 
+## 2026-12-18 — Alert emails wait out a grace period, set per customer
+
+Two months of Kamachi showed the email volume was door swings: an alert
+opened on the first reading out of range and was emailed within five
+minutes, closed on the first reading back in, and every restocking was a
+fresh alert and a fresh email. Decided: the alert still opens at once
+(dashboard red, excursion in the report), only the first email waits
+until the reading has stayed out of range for the customer's grace
+period, and an alert that resolves inside it is never emailed. Offline
+alerts are untouched; the sweep already waits 35 minutes.
+
+`customers.alert_grace_minutes` (`20261218_alert_grace.sql`), default 45
+(three readings), 0 to 240, checked in the database; set on the customer
+page's new "Alert emails" card (`POST /api/customers/[id]/alert-grace`,
+admin only). `claim_due_alerts` reads it through alert_configs → sensors
+→ gateways → customers; a customer it cannot resolve gets 0, not
+silence. Reminders now count from the previous email (30 min, then 2 h)
+rather than from the opening, or the 30-minute one would have landed
+five minutes after a 45-minute first email. Verified on a local
+Postgres: a 10-minute kitchen alert is held, a 50-minute one claimed, a
+factory at 0 claimed at 3 minutes, an offline alert claimed at once, a
+resolved one never, reminders on their new clock.
+
+Factories or pharmacies that want every excursion at once get 0; the
+per-sensor override can come when a customer asks for it.
+
 ## 2026-10-24 — Page speed: functions moved next to the database, fewer round trips
 
 Every page felt slow. The cause was mostly distance: the Vercel projects

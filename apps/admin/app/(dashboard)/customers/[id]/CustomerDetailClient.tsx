@@ -3,6 +3,7 @@ import { ChevronLeft } from 'lucide-react';
 import { Badge, Button } from '@senso/ui';
 import { AccountInfoSection, type CustomerRow } from '@/components/customers/AccountInfoSection';
 import { AccountStatusSection } from '@/components/customers/AccountStatusSection';
+import { AlertGraceSection } from '@/components/customers/AlertGraceSection';
 import { AlertRecipientsSection } from '@/components/customers/AlertRecipientsSection';
 import { BranchesSection } from '@/components/customers/BranchesSection';
 import { GatewaysSection, type GatewayRow } from '@/components/customers/GatewaysSection';
@@ -65,6 +66,7 @@ export function CustomerDetailClient({ customer, branches, gateways, sensors, me
           <GatewaysSection customerId={customer.id} branches={branches} gateways={gateways} sensors={sensors} available={availableDevices} now={now} />
           <SensorsSection customerId={customer.id} gateways={gateways} sensors={sensors} available={availableDevices} />
           <AlertRecipientsSection customer={customer} />
+          <AlertGraceSection customerId={customer.id} graceMinutes={customer.alert_grace_minutes} />
         </>
       )}
     </div>
