@@ -39,7 +39,7 @@ export async function loadDashboard(
 ): Promise<DashboardData> {
   const gatewaysOf = (customerIds: string[]) => supabase
     .from("gateways")
-    .select("id, name, customer_id, branch_id, is_online, last_seen_at, sensors (id, name, status, battery_level, decommissioned_at, commissioned_at, hardware_id)")
+    .select("id, name, customer_id, branch_id, is_online, last_seen_at, sensors (id, name, status, battery_level, decommissioned_at, commissioned_at, hardware_id, last_reading_id, last_reading_at, last_temperature)")
     .in("customer_id", customerIds)
     .is("decommissioned_at", null);
   // An ordinary account reads its own devices, so the gateways do not wait
@@ -67,6 +67,9 @@ export async function loadDashboard(
         battery_level: number | null;
         commissioned_at: string | null;
         hardware_id: string | null;
+        last_reading_id: string | null;
+        last_reading_at: string | null;
+        last_temperature: number | string | null;
       }) => ({
         ...s,
         gatewayId: g.id,
@@ -83,11 +86,8 @@ export async function loadDashboard(
   const alertConfigIds = (allAlertConfigs ?? []).map((c) => c.id);
   const configToSensor = new Map((allAlertConfigs ?? []).map((c) => [c.id, c.sensor_id]));
 
-  const [{ data: lastReadings }, { data: activeAlertLogs }, { data: recentAlertLogs }] =
+  const [{ data: activeAlertLogs }, { data: recentAlertLogs }] =
     await Promise.all([
-      sensorIds.length > 0
-        ? supabase.from("readings").select("id, sensor_id, temperature, recorded_at").in("sensor_id", sensorIds).order("recorded_at", { ascending: false }).limit(sensorIds.length * 5)
-        : { data: [] as { id: string; sensor_id: string; temperature: number; recorded_at: string }[] },
       alertConfigIds.length > 0
         ? supabase.from("alert_logs").select("alert_config_id").in("alert_config_id", alertConfigIds).eq("is_resolved", false)
         : { data: [] as { alert_config_id: string }[] },
@@ -96,10 +96,18 @@ export async function loadDashboard(
         : { data: [] as { alert_config_id: string }[] },
     ]);
 
-  // Last reading per sensor
+  // Last reading per sensor, from the snapshot the ingest trigger keeps on
+  // the sensor row (20260910_sensor_snapshot.sql). The dashboard used to
+  // fetch it from `readings` sorted newest-first across every sensor, which
+  // made the row policy run once per stored reading: after two months of
+  // one customer's data that query took nine seconds, past the eight-second
+  // limit, and every sensor showed offline with no temperature. The
+  // snapshot is one row per sensor and never grows.
   const lastReadingBySensor = new Map<string, { id: string; temperature: number; recorded_at: string }>();
-  for (const r of lastReadings ?? []) {
-    if (!lastReadingBySensor.has(r.sensor_id)) lastReadingBySensor.set(r.sensor_id, r);
+  for (const s of allSensors) {
+    if (s.last_reading_id && s.last_reading_at && s.last_temperature !== null) {
+      lastReadingBySensor.set(s.id, { id: s.last_reading_id, temperature: Number(s.last_temperature), recorded_at: s.last_reading_at });
+    }
   }
 
   // Active alert sensor IDs (via config mapping)
