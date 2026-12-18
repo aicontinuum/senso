@@ -23,6 +23,8 @@ export type CustomerRow = {
   is_group: boolean;
   /** A rehearsal account whose money is left out of every billing total. */
   is_test: boolean;
+  /** Minutes a reading must stay out of range before the first alert email. */
+  alert_grace_minutes: number;
 };
 
 

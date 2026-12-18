@@ -84,6 +84,13 @@ export function requirePassword(value: unknown): string {
 }
 
 /** Absent means false. */
+export function requireIntegerBetween(value: unknown, field: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new BillingInputError(`${field} must be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+
 export function optionalBoolean(value: unknown, field: string): boolean {
   if (value === undefined || value === null) return false;
   if (typeof value !== 'boolean') throw new BillingInputError(`${field} must be true or false`);
