@@ -34,7 +34,6 @@ export function parseMoney(value: string | number | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-
 /** Today as a date-only ISO string, in UTC to match Postgres' current_date. */
 export function todayIso(now: number = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10);

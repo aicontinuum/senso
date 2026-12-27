@@ -38,7 +38,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     // Suspended means signed out, now, not at the next page load: the
     // sessions are revoked so a token already in hand stops working too.
     if (status === 'suspended' && current.auth_user_id) {
-      const { error: signOutError } = await admin.auth.admin.signOut(current.auth_user_id, 'global');
+      const { error: signOutError } = await admin.rpc('end_customer_sessions', { p_auth_user_id: current.auth_user_id });
       if (signOutError) console.error('[api] could not end sessions on suspension', { customerId, code: signOutError.code });
     }
 

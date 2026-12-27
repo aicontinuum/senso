@@ -278,6 +278,27 @@ logic), every finding verified by hand before anything was changed.
   `@senso/mock-data` and `@radix-ui/react-label` dependencies. Added on
   www: Permissions-Policy, robots.txt, sitemap.xml.
 
+**Pre-push verification (12-28).** Production builds of both apps; the
+alerting fixture suite extended with seven cases for the recovery hold (40
+pass); the groups suite re-run with the new policies and constraints on top
+(47 pass); both apps started in production mode and probed: unauthenticated
+pages redirect, API calls get 401 JSON, cross-site requests 403, page routes
+ending in an image extension are gated, public files and static chunks are
+not; the live job ledger shows every sender, sweep and watchdog run green
+under the old code since the migrations went in. A separate adversarial read
+of the diff found one real blocker: `auth.admin.signOut` takes a session
+token, not a user id, so the sign-out after a password reset or suspension
+was failing silently. Replaced by `end_customer_sessions()`, a definer
+function that deletes the user's rows from `auth.sessions` (refresh tokens
+cascade; the auth server refuses a token whose session is gone). Also from
+that read: the Resend idempotency key now covers recipients, subject and
+body, since Resend refuses a reused key with a different body; a failed
+"mark as sent" fails the run instead of counting as emailed; an alert with
+no customer is closed rather than re-claimed every run; admin sensor names
+share the 60-character limit the database enforces (`SENSOR_NAME_MAX_LENGTH`
+in `@senso/status`); the admin dashboard has an error boundary for the new
+throws; `timezone_valid()` checks `pg_timezone_names` exactly.
+
 **Limits are optional, by decision.** A sensor with no limits is monitoring
 only (no alerts, dashboard says "No limit set"); that is a product choice,
 not a gap, so the activation guard added during the review was removed.

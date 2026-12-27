@@ -81,7 +81,8 @@ export function newNonce(): string {
  * and a page cannot remove it, so an Origin naming another host is a
  * cross-site request and is refused. A request with no Origin at all is a
  * same-site navigation or a non-browser client, and passes to the next
- * check (the session, or the bearer token).
+ * check (the session, or the bearer token). The literal "null" origin a
+ * sandboxed frame sends is not a URL and is refused.
  */
 export function sameOriginRequest(headers: Headers): boolean {
   const origin = headers.get('origin');

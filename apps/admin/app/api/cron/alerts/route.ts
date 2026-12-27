@@ -215,10 +215,10 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
     }
     byBranch.set(branchId, [...(byBranch.get(branchId) ?? []), alert]);
   }
-  // An alert whose sensor or config is gone cannot be delivered and would
-  // otherwise sit on an expiring lease, re-claimed every run in silence.
+  // An alert whose sensor or config is gone cannot be delivered; it is
+  // closed at the end of the run (see below), with the ids logged here.
   if (unresolved.length > 0) {
-    console.error('[alerts] alerts with no sensor to attribute them to', { ids: unresolved });
+    console.error('[alerts] alerts with no sensor to attribute them to; closing', { ids: unresolved });
   }
 
   const sentIds: string[] = [];
@@ -228,8 +228,17 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
   // the end of the loop: a run cut short by the platform's timeout then
   // loses at most the one email in flight, rather than re-sending every
   // email that went before it when the leases expire.
+  // A mark that fails after its retries leaves a sent alert on a lease that
+  // expires; the run is reported failed so the watchdog sees it, and the
+  // next attempt carries the same idempotency key, so Resend answers with
+  // the first result rather than a second email.
+  let markFailed = false;
   const markSent = async (ids: string[]) => {
-    await retry('mark_alerts_notified', () => admin.rpc('mark_alerts_notified', { p_ids: ids }));
+    const { error } = await retry('mark_alerts_notified', () => admin.rpc('mark_alerts_notified', { p_ids: ids }));
+    if (error) {
+      markFailed = true;
+      return;
+    }
     sentIds.push(...ids);
   };
 
@@ -242,10 +251,17 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
     // own guarantee that nothing but a plain address ever reaches Resend.
     const recipients = (context.recipientsByBranch.get(branchId) ?? []).filter(isValidRecipient);
 
+    // A branch whose customer row is missing cannot be attributed to anyone;
+    // it joins the unresolved set below rather than being counted as sent.
+    if (!customer || !customerId) {
+      unresolved.push(...alertIds);
+      continue;
+    }
+
     // No recipients is a configuration state, not a failure. Counting the send
     // stops it being retried every five minutes forever — but it is written
     // down: a customer nobody is emailing about a breach must be findable.
-    if (!customer || recipients.length === 0) {
+    if (recipients.length === 0) {
       console.error('[alerts] no recipients configured; alert counted as sent', { customerId, branchId, alerts: alertIds.length });
       const { error: ledgerError } = await admin.from('alert_notifications').insert({
         customer_id: customerId,
@@ -284,15 +300,19 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
         appUrl: process.env.CUSTOMER_APP_URL ?? 'https://sensoqa.com',
       };
 
+      const subject = alertEmailSubject(lines, customer.name, payload.branchName);
+      const text = alertEmailText(payload);
       result = await sendEmail({
         to: recipients,
-        subject: alertEmailSubject(lines, customer.name, payload.branchName),
-        text: alertEmailText(payload),
+        subject,
+        text,
         html: alertEmailHtml(payload),
-        // The same alerts at the same reminder step are the same email: if
-        // Resend accepted it but the answer was lost, the retry is a no-op
-        // on their side instead of a second copy in the inbox.
-        idempotencyKey: notificationKey(customerAlerts),
+        // The same alerts at the same reminder step with the same words are
+        // the same email: if Resend accepted it but the answer was lost, the
+        // retry is a no-op on their side instead of a second copy. The words
+        // are part of the key because Resend refuses a reused key with a
+        // different body, and a renamed sensor changes the body.
+        idempotencyKey: notificationKey(customerAlerts, recipients, subject, text),
       });
     } catch (error) {
       console.error('[alerts] could not build the email for a branch', { branchId, error: describeError(error as Error) });
@@ -324,9 +344,17 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
 
   // Only successful sends advance the schedule. Failures release their lease so
   // the next run retries, rather than silently consuming a reminder.
-  const toRelease = [...failedIds, ...unresolved];
-  if (toRelease.length > 0) {
-    await retry('release_alert_claims', () => admin.rpc('release_alert_claims', { p_ids: toRelease }));
+  if (failedIds.length > 0) {
+    await retry('release_alert_claims', () => admin.rpc('release_alert_claims', { p_ids: failedIds }));
+  }
+
+  // An alert that cannot be attributed to a sensor and customer can never be
+  // delivered; releasing it would only re-claim it every run. It is closed,
+  // with the ids in the log for whoever wants to know why.
+  if (unresolved.length > 0) {
+    const { error: closeError } = await retry('close unresolved alerts', () =>
+      admin.from('alert_logs').update({ is_resolved: true, resolved_at: new Date().toISOString() }).in('id', unresolved));
+    if (closeError) console.error('[alerts] could not close unresolved alerts', closeError);
   }
 
   // A run with failed sends did not do its job, and says so: `ok` is what
@@ -334,17 +362,19 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
   // learns that emails are not leaving. A run that sends nothing because
   // nothing was due is fine; a run that could not send what was due is not.
   return {
-    ok: failedIds.length === 0, claimed: alerts.length, emailed: sentIds.length, failed: failedIds.length,
+    ok: failedIds.length === 0 && !markFailed, claimed: alerts.length, emailed: sentIds.length, failed: failedIds.length,
+    ...(markFailed ? { markFailed: true } : {}),
     ...(unresolved.length ? { unresolved: unresolved.length } : {}),
     ...(retried ? { retried } : {}),
   };
 }
 
-/** One key per (alerts, reminder step): the identity of an email, so a
- *  repeat of the same send is recognised by the provider as the same send. */
-function notificationKey(alerts: ClaimedAlert[]): string {
+/** The identity of one email: which alerts at which reminder step, to whom,
+ *  saying what. A repeat with all four the same is the same send, and the
+ *  provider answers it with the first result. */
+function notificationKey(alerts: ClaimedAlert[], recipients: string[], subject: string, text: string): string {
   const parts = alerts.map((a) => `${a.id}:${a.notify_count}`).sort().join('|');
-  return createHash('sha256').update(parts).digest('hex');
+  return createHash('sha256').update(parts).update('\n').update(recipients.join(',')).update('\n').update(subject).update('\n').update(text).digest('hex');
 }
 
 // ── Context lookup ──────────────────────────────────────────────────────────

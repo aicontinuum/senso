@@ -3,7 +3,9 @@
 // Shared so the field can give immediate feedback while the server stays the
 // authority — the client copy is a convenience, never the check that counts.
 
-export const SENSOR_NAME_MAX_LENGTH = 60;
+import { SENSOR_NAME_MAX_LENGTH } from "@senso/status";
+
+export { SENSOR_NAME_MAX_LENGTH };
 
 // An allowlist rather than a blocklist: letters and digits in any script (Arabic
 // included — these are Qatar sites), spaces, and the punctuation that shows up in

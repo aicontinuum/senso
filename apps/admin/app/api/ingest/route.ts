@@ -180,7 +180,7 @@ export async function POST(request: Request) {
   }
 
   // When this packet arrived, as ChirpStack stamps it in `time`. Checked
-  // against the record on 2026-12-28: `time` matched the stored readings to
+  // against the record on 2026-12-27: `time` matched the stored readings to
   // the millisecond, while `rxInfo.nsTime` on the same uplink was three
   // hours behind, so `time` is the clock and nothing else is consulted.
   // Bounded on both sides below.
