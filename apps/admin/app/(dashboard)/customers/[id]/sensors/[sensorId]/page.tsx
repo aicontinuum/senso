@@ -34,13 +34,14 @@ export default async function SensorSettingsPage({
 
   // Freshness-based status, same rules as everywhere else — the raw flag
   // never flips for a sensor that dies silently.
-  const { data: latestReading } = await admin
+  const { data: latestReading, error: latestError } = await admin
     .from('readings')
     .select('recorded_at')
     .eq('sensor_id', sensorId)
     .order('recorded_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (latestError) throw new Error(`latest reading read: ${latestError.code} ${latestError.message}`);
 
   const { data: alertConfigs } = await admin
     .from('alert_configs')

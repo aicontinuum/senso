@@ -243,8 +243,19 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
     const recipients = (context.recipientsByBranch.get(branchId) ?? []).filter(isValidRecipient);
 
     // No recipients is a configuration state, not a failure. Counting the send
-    // stops it being retried every five minutes forever.
+    // stops it being retried every five minutes forever — but it is written
+    // down: a customer nobody is emailing about a breach must be findable.
     if (!customer || recipients.length === 0) {
+      console.error('[alerts] no recipients configured; alert counted as sent', { customerId, branchId, alerts: alertIds.length });
+      const { error: ledgerError } = await admin.from('alert_notifications').insert({
+        customer_id: customerId,
+        alert_ids: alertIds,
+        recipients: [],
+        attempted_at: new Date().toISOString(),
+        status: 'skipped',
+        error: 'no_recipients',
+      });
+      if (ledgerError) console.error('[alerts] could not record the skipped notification', ledgerError);
       await markSent(alertIds);
       continue;
     }
@@ -318,8 +329,12 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
     await retry('release_alert_claims', () => admin.rpc('release_alert_claims', { p_ids: toRelease }));
   }
 
+  // A run with failed sends did not do its job, and says so: `ok` is what
+  // stamps sender_last_ok_at, and that stamp going stale is how the watchdog
+  // learns that emails are not leaving. A run that sends nothing because
+  // nothing was due is fine; a run that could not send what was due is not.
   return {
-    ok: true, claimed: alerts.length, emailed: sentIds.length, failed: failedIds.length,
+    ok: failedIds.length === 0, claimed: alerts.length, emailed: sentIds.length, failed: failedIds.length,
     ...(unresolved.length ? { unresolved: unresolved.length } : {}),
     ...(retried ? { retried } : {}),
   };

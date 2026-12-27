@@ -1,5 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin';
-import { isGatewayOnline, isSensorOnline, SENSOR_STALE_MS } from '@senso/status';
+import { isGatewayOnline, isSensorOnline, SENSOR_STALE_MS, DAY_MS } from '@senso/status';
 import { PLATFORM_STATUS_COLUMNS, type PlatformStatusRow } from '@/lib/platform-status';
 import { PlatformWatchdogCard } from '@/components/dashboard/PlatformWatchdogCard';
 import { CustomerFleetTable, type FleetRow } from '@/components/dashboard/CustomerFleetTable';
@@ -39,9 +39,9 @@ function attentionRank(row: FleetRow): number {
 export default async function AdminDashboardPage() {
   const admin = createAdminClient();
   const now = Date.now();
-  const since24h = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+  const since24h = new Date(now - DAY_MS).toISOString();
 
-  const [{ data: customers }, { data: platformStatus, error: platformError }] = await Promise.all([
+  const [{ data: customers, error: customersError }, { data: platformStatus, error: platformError }] = await Promise.all([
     admin
       .from('customers')
       .select('id, name, email, gateways (id, is_online, last_seen_at, decommissioned_at, sensors (id, status, decommissioned_at, commissioned_at))')
@@ -56,6 +56,9 @@ export default async function AdminDashboardPage() {
   // the honest reading: this page cannot claim the platform is fine on a query
   // that failed. Logged so the cause is findable.
   if (platformError) console.error('[dashboard] could not read platform_status', platformError);
+  // A failed fleet read must not render as an empty, healthy fleet, nor as
+  // every sensor offline: it is an error, shown as one.
+  if (customersError) throw new Error(`fleet read: ${customersError.code} ${customersError.message}`);
 
   // Collect all sensor IDs to look up alert configs
   const allSensorIds = (customers ?? []).flatMap(c =>
@@ -73,27 +76,35 @@ export default async function AdminDashboardPage() {
   if (allSensorIds.length > 0) {
     const sinceStale = new Date(now - SENSOR_STALE_MS).toISOString();
     // Both depend only on the sensor list, so they go out together.
-    const [{ data: freshReadings }, { data: alertConfigs }] = await Promise.all([
+    const [{ data: freshReadings, error: readingsError }, { data: alertConfigs, error: configsError }] = await Promise.all([
       admin.from('readings').select('sensor_id, recorded_at').in('sensor_id', allSensorIds).gte('recorded_at', sinceStale),
       admin.from('alert_configs').select('id, sensor_id').in('sensor_id', allSensorIds),
     ]);
+    // A dropped readings read would paint every sensor offline and every
+    // site dark; the page says it failed instead.
+    if (readingsError) throw new Error(`readings read: ${readingsError.code} ${readingsError.message}`);
+    if (configsError) throw new Error(`alert_configs read: ${configsError.code} ${configsError.message}`);
     for (const r of freshReadings ?? []) freshReadingBySensor.set(r.sensor_id, r.recorded_at);
 
     const configIds = (alertConfigs ?? []).map(c => c.id);
     const configToSensor = new Map((alertConfigs ?? []).map(c => [c.id, c.sensor_id]));
 
-    if (configIds.length > 0) {
-      const { data: recentLogs } = await admin
-        .from('alert_logs')
-        .select('alert_config_id')
-        .in('alert_config_id', configIds)
-        .gte('triggered_at', since24h);
+    // Both kinds: threshold alerts point at a config, offline alerts at a sensor.
+    const alertFilter = [
+      configIds.length > 0 ? `alert_config_id.in.(${configIds.join(',')})` : null,
+      `sensor_id.in.(${allSensorIds.join(',')})`,
+    ].filter(Boolean).join(',');
+    const { data: recentLogs, error: logsError } = await admin
+      .from('alert_logs')
+      .select('alert_config_id, sensor_id')
+      .or(alertFilter)
+      .gte('triggered_at', since24h);
+    if (logsError) throw new Error(`alert_logs read: ${logsError.code} ${logsError.message}`);
 
-      totalAlerts = (recentLogs ?? []).length;
-      for (const log of recentLogs ?? []) {
-        const sid = configToSensor.get(log.alert_config_id);
-        if (sid) alertsBySensorId.set(sid, (alertsBySensorId.get(sid) ?? 0) + 1);
-      }
+    totalAlerts = (recentLogs ?? []).length;
+    for (const log of recentLogs ?? []) {
+      const sid = log.sensor_id ?? (log.alert_config_id ? configToSensor.get(log.alert_config_id) : undefined);
+      if (sid) alertsBySensorId.set(sid, (alertsBySensorId.get(sid) ?? 0) + 1);
     }
   }
 

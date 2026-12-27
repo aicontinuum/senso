@@ -1,3 +1,4 @@
+import { DAY_MS } from '@senso/status';
 import type { createAdminClient } from '@/lib/supabase/admin';
 
 // Readings a sensor sent from its memory after a gap, for the admin sensor
@@ -17,7 +18,7 @@ export async function loadRecoveredReadings(
   admin: ReturnType<typeof createAdminClient>,
   sensorId: string,
 ): Promise<RecoveredReadings> {
-  const since = new Date(Date.now() - RECOVERED_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const since = new Date(Date.now() - RECOVERED_WINDOW_DAYS * DAY_MS).toISOString();
   const { data, count } = await admin
     .from('readings')
     .select('recorded_at', { count: 'exact' })

@@ -76,7 +76,7 @@ export async function loadCustomerDetail(admin: Admin, id: string, now: number =
   const batteryBySensor = new Map<string, number | null>();
   if (sensorIds.length > 0) {
     const sinceStale = new Date(now - SENSOR_STALE_MS).toISOString();
-    const [{ data: freshReadings }, latestReadings] = await Promise.all([
+    const [{ data: freshReadings, error: readingsError }, latestReadings] = await Promise.all([
       admin
         .from('readings')
         .select('sensor_id, recorded_at')
@@ -92,6 +92,8 @@ export async function loadCustomerDetail(admin: Admin, id: string, now: number =
           .maybeSingle(),
       )),
     ]);
+    // A dropped read must not show every sensor offline as if it were fact.
+    if (readingsError) throw new Error(`readings read: ${readingsError.code} ${readingsError.message}`);
     for (const r of freshReadings ?? []) freshReadingBySensor.set(r.sensor_id, r.recorded_at);
     for (const { data } of latestReadings) {
       if (data) batteryBySensor.set(data.sensor_id, data.battery_v);

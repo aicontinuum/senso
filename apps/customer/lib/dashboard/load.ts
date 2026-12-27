@@ -3,7 +3,7 @@
 // page component stays pure.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isGatewayOnline, isSensorOnline } from "@senso/status";
+import { isGatewayOnline, isSensorOnline, DAY_MS } from "@senso/status";
 import { ALL_BRANCHES, BRANCH_PARAM, groupByBranch, hasBranches, selectedBranch, sortBranchesByAttention, type BranchTally } from "@/lib/branches";
 import { loadScope, siteOfGateway, type Site, type ViewScope } from "@/lib/scope";
 import type { CustomerRecord } from "@/lib/supabase/get-customer";
@@ -88,14 +88,22 @@ export async function loadDashboard(
   const alertConfigIds = (allAlertConfigs ?? []).map((c) => c.id);
   const configToSensor = new Map((allAlertConfigs ?? []).map((c) => [c.id, c.sensor_id]));
 
+  // Both kinds of alert: a threshold alert points at its config, an offline
+  // alert at its sensor. Counting only the first kind left a site with seven
+  // silent fridges showing "Alerts: 0".
+  type AlertLogRef = { alert_config_id: string | null; sensor_id: string | null };
+  const alertFilter = [
+    alertConfigIds.length > 0 ? `alert_config_id.in.(${alertConfigIds.join(",")})` : null,
+    sensorIds.length > 0 ? `sensor_id.in.(${sensorIds.join(",")})` : null,
+  ].filter(Boolean).join(",");
   const [{ data: activeAlertLogs }, { data: recentAlertLogs }] =
     await Promise.all([
-      alertConfigIds.length > 0
-        ? supabase.from("alert_logs").select("alert_config_id").in("alert_config_id", alertConfigIds).eq("is_resolved", false)
-        : { data: [] as { alert_config_id: string }[] },
-      alertConfigIds.length > 0
-        ? supabase.from("alert_logs").select("alert_config_id").in("alert_config_id", alertConfigIds).gte("triggered_at", new Date(now - 24 * 60 * 60 * 1000).toISOString())
-        : { data: [] as { alert_config_id: string }[] },
+      alertFilter
+        ? supabase.from("alert_logs").select("alert_config_id, sensor_id").or(alertFilter).eq("is_resolved", false)
+        : { data: [] as AlertLogRef[] },
+      alertFilter
+        ? supabase.from("alert_logs").select("alert_config_id, sensor_id").or(alertFilter).gte("triggered_at", new Date(now - DAY_MS).toISOString())
+        : { data: [] as AlertLogRef[] },
     ]);
 
   // Last reading per sensor, from the snapshot the ingest trigger keeps on
@@ -113,8 +121,9 @@ export async function loadDashboard(
   }
 
   // Active alert sensor IDs (via config mapping)
+  const sensorOfAlert = (a: AlertLogRef) => a.sensor_id ?? (a.alert_config_id ? configToSensor.get(a.alert_config_id) : undefined);
   const activeAlertSensorIds = new Set(
-    (activeAlertLogs ?? []).map((a) => configToSensor.get(a.alert_config_id)).filter(Boolean) as string[],
+    (activeAlertLogs ?? []).map(sensorOfAlert).filter(Boolean) as string[],
   );
   const recentAlertCount = (recentAlertLogs ?? []).length;
 

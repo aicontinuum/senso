@@ -42,7 +42,10 @@ type ChirpStackUplink = {
   data?: string;
   fPort?: number;
   object?: Record<string, unknown>;
-  rxInfo?: { gatewayId?: string; rssi?: number; snr?: number }[];
+  /** `nsTime` is the network server's own receive time, NTP-disciplined on
+   *  the VPS; `time` above can be the gateway's clock, which has been seen
+   *  three hours out. */
+  rxInfo?: { gatewayId?: string; rssi?: number; snr?: number; nsTime?: string }[];
   txInfo?: { modulation?: { lora?: { spreadingFactor?: number } } };
   regionConfigId?: string;
 };
@@ -177,6 +180,48 @@ export async function POST(request: Request) {
     return NextResponse.json({ ignored: 'unknown_device', devEui });
   }
 
+  // When this packet arrived, as the network server saw it: that clock is
+  // the VPS's, kept by NTP. `time` is only a fallback, since a gateway's
+  // own clock has been seen hours out. Bounded on both sides below.
+  //
+  // Ahead of now: a bad clock writing a future `recorded_at` would, since that
+  // column is the upsert conflict key, silently swallow the real reading for
+  // that slot later — so anything beyond the allowed skew is clamped to now.
+  //
+  // Behind now: anything older than the window is refused outright. A retry
+  // through an outage arrives within hours; a reading claiming to be from last
+  // month is either a broken clock or someone holding the ingest secret trying
+  // to re-file the past. The record is append-only and the past is not for
+  // re-filing. 200, not 4xx: retrying will not make it younger.
+  const nowMs = Date.now();
+  const receivedIso = body.rxInfo?.find((r) => typeof r.nsTime === 'string')?.nsTime ?? body.time;
+  const parsed = receivedIso ? Date.parse(receivedIso) : NaN;
+  if (Number.isFinite(parsed) && parsed < nowMs - MAX_READING_AGE_MS) {
+    console.warn(`[ingest] ${devEui}: reading timestamp ${receivedIso} is older than the window`);
+    return NextResponse.json({ ignored: 'stale_reading', devEui });
+  }
+  const recordedAt = Number.isFinite(parsed) && parsed <= nowMs + MAX_CLOCK_SKEW_MS
+    ? new Date(parsed).toISOString()
+    : new Date(nowMs).toISOString();
+
+  // Mark the receiving gateway(s) alive before the packet is judged: a
+  // gateway relaying anything from a known sensor is by definition reachable,
+  // whether the packet turns out to be a reading, a recovered batch, or a
+  // probe fault. Stamping only stored readings made a sensor with an unseated
+  // probe take its gateway "offline" with it. Bookkeeping: a failure here is
+  // retried and then logged, never returned.
+  const gatewayIds = [...new Set((body.rxInfo ?? []).map(r => r.gatewayId).filter(Boolean))] as string[];
+  if (gatewayIds.length > 0) {
+    await retry(
+      'gateway last_seen stamp',
+      () => admin
+        .from('gateways')
+        .update({ is_online: true, last_seen_at: recordedAt })
+        .in('mac_address', gatewayIds)
+        .is('decommissioned_at', null),
+    );
+  }
+
   // 5. An answer from the sensor's memory. Same port as a live reading, told
   //    apart by its status byte; its readings carry their own times, so it
   //    never reaches the live path below, which would stamp them all "now".
@@ -206,27 +251,6 @@ export async function POST(request: Request) {
     console.warn(`[ingest] ${devEui}: temperature ${temperature} out of sane bounds`);
     return NextResponse.json({ ignored: 'implausible_temperature', devEui });
   }
-
-  // Timestamp is ChirpStack's receive time, bounded on both sides.
-  //
-  // Ahead of now: a bad clock writing a future `recorded_at` would, since that
-  // column is the upsert conflict key, silently swallow the real reading for
-  // that slot later — so anything beyond the allowed skew is clamped to now.
-  //
-  // Behind now: anything older than the window is refused outright. A retry
-  // through an outage arrives within hours; a reading claiming to be from last
-  // month is either a broken clock or someone holding the ingest secret trying
-  // to re-file the past. The record is append-only and the past is not for
-  // re-filing. 200, not 4xx: retrying will not make it younger.
-  const nowMs = Date.now();
-  const parsed = body.time ? Date.parse(body.time) : NaN;
-  if (Number.isFinite(parsed) && parsed < nowMs - MAX_READING_AGE_MS) {
-    console.warn(`[ingest] ${devEui}: reading timestamp ${body.time} is older than the window`);
-    return NextResponse.json({ ignored: 'stale_reading', devEui });
-  }
-  const recordedAt = Number.isFinite(parsed) && parsed <= nowMs + MAX_CLOCK_SKEW_MS
-    ? new Date(parsed).toISOString()
-    : new Date(nowMs).toISOString();
 
   const rx = body.rxInfo?.[0];
 
@@ -263,21 +287,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Could not store reading' }, { status: 503 });
   }
   const duplicate = Boolean(insertError) || !inserted || inserted.length === 0;
-
-  // Mark the receiving gateway(s) alive. This replaces the Pi's heartbeat.sh —
-  // a gateway relaying uplinks is by definition reachable. Bookkeeping: a
-  // failure here is retried and then logged, never returned.
-  const gatewayIds = [...new Set((body.rxInfo ?? []).map(r => r.gatewayId).filter(Boolean))] as string[];
-  if (gatewayIds.length > 0) {
-    await retry(
-      'gateway last_seen stamp',
-      () => admin
-        .from('gateways')
-        .update({ is_online: true, last_seen_at: recordedAt })
-        .in('mac_address', gatewayIds)
-        .is('decommissioned_at', null),
-    );
-  }
 
   if (duplicate) {
     return NextResponse.json({ accepted: 0, duplicate: true });

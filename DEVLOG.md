@@ -194,6 +194,99 @@ an outsider seeing nothing of the group, grants, the definer function.
 - Routes `POST /api/customers/[id]/members` and `DELETE …/members/[memberId]`,
   admin-only; the database's guards come back as 409 in their own words.
 
+## 2026-12-27 — Pre-onboarding review: reliability first, then security, then tidying
+
+Before the next customer goes live, the whole system was read against two
+questions the owner put plainly: can a customer fail to get an alert, and
+can something show offline when it is not. Five reviews (customer app,
+admin app, ingest and sender, marketing site and repo hygiene, then a
+dedicated reliability pass over the alert path and the online/offline
+logic), every finding verified by hand before anything was changed.
+
+**Alerts that could be lost or doubled (fixed).**
+- The sender discarded the errors of its context reads. A dropped
+  `customers` read looked like "customer with no recipients" and the whole
+  batch was marked sent, unsent. The reads now retry and throw; the run is
+  recorded failed and the leases expire.
+- Alerts were marked sent only after the loop. A run cut short by the
+  platform's timeout re-sent every email that had gone before. Now each
+  branch is marked as soon as Resend accepts, and the same email carries an
+  idempotency key, so a lost answer cannot become a second copy.
+- A run whose sends all failed still reported `ok`, so the watchdog saw a
+  healthy sender while nothing left. `ok` is now "nothing failed"; a
+  failing Resend key shows up on the card as "late" within half an hour.
+- A customer with no recipients anywhere was marked sent in silence; the
+  skip is now a `skipped` row in `alert_notifications` and a log line.
+- One branch that could not build its email took the whole run down and
+  starved every other customer's alerts behind it. Each branch now fails
+  alone and releases its own alerts.
+- A sensor could be activated with no temperature limits and never alert.
+  Activation now refuses until both limits exist.
+
+**Offline when it is not (fixed).**
+- After a platform outage the sweep compared every sensor against the
+  35-minute window the moment the pulse returned, and emailed customers
+  "sensor offline, check the battery" about Senso's own downtime. The
+  sweep now records when it last saw the platform down and opens no
+  offline alert until a full window has passed (`down_last_seen_at`).
+- Ingest stamped the gateway alive only after a reading was stored, so a
+  sensor with an unseated probe took its gateway "dark" with it. The stamp
+  now happens for any packet from a known sensor.
+- `recorded_at` came from ChirpStack's `time`, which is the gateway's clock
+  and has been seen three hours out (clamped to now, so far harmlessly).
+  It now prefers `rxInfo.nsTime`, the network server's NTP clock.
+- The customer Settings page still sorted the whole reading history with no
+  limit, the query that timed out on 12-18 and showed everything offline.
+  It reads the sensor snapshot now, like the dashboard.
+- The admin dashboard, customer detail and sensor page ignored read
+  errors and rendered every sensor offline on a dropped request. They now
+  fail visibly instead.
+- Dashboard alert counts (both sites) counted only threshold alerts; a
+  site with seven silent fridges showed "Alerts: 0". Offline alerts count.
+
+**Database (migrations applied live via the Supabase MCP).**
+- Comments on "stopped reporting" alerts could never be saved: the three
+  `alert_comments` policies joined through `alert_config_id`, which those
+  alerts lack. A helper `alert_log_sensor()` resolves either kind.
+- Timezone, recipients, threshold range and sensor-name length are now
+  check constraints. The browser holds the session, so a customer could
+  write any value with a raw PostgREST call; an unknown timezone would
+  have crashed the sender for everyone (`Intl.DateTimeFormat` throws).
+- Hygiene from the Supabase advisor: TRUNCATE/REFERENCES/TRIGGER/MAINTAIN
+  revoked from the API roles (and from future tables); trigger functions
+  not callable over the API; ownership helpers not callable anonymously;
+  one function given a pinned search_path; two policies use
+  `(select auth.uid())`; seven foreign keys indexed. `senso_support_contact`
+  stays anonymous on purpose: the login page shows it before sign-in.
+
+**Security and correctness, smaller.**
+- Admin: changing a customer's email now moves the login too (before, the
+  customer kept signing in with the old address); a password reset and a
+  suspension end existing sessions; a same-origin check on every mutating
+  route (both apps); the middleware no longer skips page routes that end
+  in an image extension; a customer who lands on the admin login is
+  signed out of that site only; stricter uuid check; a failed customer
+  read is an error, not a 404.
+- Customer: API calls without a session get a 401 instead of a redirect;
+  the account route validates its fields and guards its JSON; database
+  failures are 500s; sensors carry their gateway's customer id; the
+  threshold defaults are named constants in `@senso/thresholds`.
+- Ingest: body fields type-checked (400, not a thrown 500); the region
+  check no longer passes when the field is missing; rssi/snr/sf coerced.
+- Removed: dead Supabase singletons in both apps, Next scaffold images,
+  `@senso/mock-data` and `@radix-ui/react-label` dependencies. Added on
+  www: Permissions-Policy, robots.txt, sitemap.xml.
+
+**Known and deliberately left.** The grace period restarts when an alert
+closes: a fridge out of range for 44 minutes and back for one reading
+never emails, however often it repeats. That is the trade the 45-minute
+default makes; a factory customer gets a lower number. A stale VPS pulse
+holds all alerting with one ops email. Group logins use the member's
+recipients, never the group's. Admin edits outside billing are logged to
+the console only. Marketing copy still promises humidity, a per-unit
+grace period and a signed report. Supabase's leaked-password protection
+is a dashboard setting, off.
+
 ## 2026-12-27 — Backfill window widened from 48 hours to 7 days
 
 Kamachi's gateway went silent at 16:33 UTC (power or internet at the

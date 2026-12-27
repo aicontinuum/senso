@@ -4,6 +4,9 @@
 
 // Sensors transmit every 15 min; 35 min of silence (a whole missed reading plus
 // margin) means offline.
+/** One day, for "last 24 hours" windows. */
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
 export const SENSOR_STALE_MS = 35 * 60 * 1000;
 
 // Gateways are stamped alive by the uplinks they relay, so their liveness rides
