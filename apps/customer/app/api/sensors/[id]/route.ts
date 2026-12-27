@@ -70,8 +70,8 @@ export async function PATCH(
       .select('id');
 
     if (renameError) {
-      console.error('Sensor rename failed', { sensorId, error: renameError });
-      return NextResponse.json({ error: 'Could not save the sensor name.' }, { status: 400 });
+      console.error('Sensor rename failed', { sensorId, code: renameError.code });
+      return NextResponse.json({ error: 'Could not save the sensor name.' }, { status: 500 });
     }
 
     // Row-level security filters rather than errors, so a policy that does not
@@ -107,16 +107,16 @@ export async function PATCH(
         .update({ threshold: row.threshold })
         .eq('id', existing.id);
       if (error) {
-        console.error('Threshold update failed', { sensorId, type: row.type, error });
-        return NextResponse.json({ error: 'Could not save the thresholds.' }, { status: 400 });
+        console.error('Threshold update failed', { sensorId, type: row.type, code: error.code });
+        return NextResponse.json({ error: 'Could not save the thresholds.' }, { status: 500 });
       }
     } else {
       const { error } = await supabase
         .from('alert_configs')
         .insert({ sensor_id: sensorId, type: row.type, threshold: row.threshold });
       if (error) {
-        console.error('Threshold insert failed', { sensorId, type: row.type, error });
-        return NextResponse.json({ error: 'Could not save the thresholds.' }, { status: 400 });
+        console.error('Threshold insert failed', { sensorId, type: row.type, code: error.code });
+        return NextResponse.json({ error: 'Could not save the thresholds.' }, { status: 500 });
       }
     }
   }

@@ -7,6 +7,7 @@ import { isGatewayOnline, isSensorOnline } from "@senso/status";
 import { effectiveRecipients, hasBranches, loadBranches } from "@/lib/branches";
 import { canView, loadScope, siteOfGateway } from "@/lib/scope";
 import type { Sensor, AlertConfig, Gateway, Reading } from "@senso/types";
+import { DEFAULT_MIN_TEMP_C, DEFAULT_MAX_TEMP_C } from "@/lib/thresholds";
 
 export default async function SensorDetailPage({
   params,
@@ -74,7 +75,7 @@ export default async function SensorDetailPage({
   const sensor: Sensor = {
     id: sensorRow.id,
     gatewayId: sensorRow.gateway_id,
-    customerId: customer.id,
+    customerId: gw.customer_id,
     name: sensorRow.name,
     status: isSensorOnline(sensorRow.status, readingRows?.[0]?.recorded_at) ? "online" : "offline",
     batteryLevel: sensorRow.battery_level ?? undefined,
@@ -88,8 +89,8 @@ export default async function SensorDetailPage({
   const config: AlertConfig = {
     id: configRows?.[0]?.id ?? `${id}-config`,
     sensorId: id,
-    minTemp: belowMin?.threshold ?? 2,
-    maxTemp: aboveMax?.threshold ?? 8,
+    minTemp: belowMin?.threshold ?? DEFAULT_MIN_TEMP_C,
+    maxTemp: aboveMax?.threshold ?? DEFAULT_MAX_TEMP_C,
     emailRecipients: Array.isArray(configRows?.[0]?.email_recipients)
       ? (configRows![0].email_recipients as string[])
       : [],
@@ -97,7 +98,7 @@ export default async function SensorDetailPage({
 
   const gateway: Gateway = {
     id: gw.id,
-    customerId: customer.id,
+    customerId: gw.customer_id,
     name: gw.name ?? "Gateway",
     status: isGatewayOnline(gw.is_online, gw.last_seen_at) ? "online" : "offline",
     lastSeen: gw.last_seen_at ?? new Date().toISOString(),

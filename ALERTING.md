@@ -61,9 +61,10 @@ database can open or close an alert.
 | Threshold alerts in the trigger | Opened/closed in the same transaction as the reading, only for the sensor's newest reading, only when commissioned, only active limits. | **Live** (phase 4). Decided: the cabinet. |
 | `sweep_offline_sensors()` | pg_cron every 5 min. Four statements on `sensors` and `alert_logs`: open where the stamp is past the window, close where fresh or out of service, close stranded threshold alerts. Holds while the platform is down. No readings scan, no row limit, no network. | **Live** (phase 4). |
 | Sender hold | `/api/cron/alerts` reads `platform_status` and claims nothing while the platform is down. Its gating calls retry three times (`lib/retry.ts`); a failed run records the cause. | **Live** (phase 4, retries 2026-09-12). |
-| Fixture tests | `supabase/tests/alerting-v2/`: live-schema fixture + 33 asserting cases against PostgreSQL 16. | **Live**. Re-run before any change to the trigger or sweep. |
+| Fixture tests | `supabase/tests/alerting-v2/`: live-schema fixture + 40 asserting cases against PostgreSQL 16. | **Live**. Re-run before any change to the trigger or sweep. |
 | Delivery triggered from the database | pg_cron → pg_net → sender, same claim/mark/release functions as today. Sender also holds while the platform is down. VPS alert crontab removed. | Phase 5 |
-| Read the snapshot everywhere | Customer and admin pages use `last_reading_at` instead of scanning readings. | Phase 6 |
+| Read the snapshot everywhere | Customer and admin pages use `last_reading_at` instead of scanning readings. | Customer dashboard **live** 2026-12-18; other pages phase 6 |
+| Grace period | `claim_due_alerts` holds a threshold alert's first email until it has stayed open for `customers.alert_grace_minutes` (default 45, 0–240, set per customer in admin). Offline alerts are not held. | **Live** 2026-12-18 |
 
 ## What happens when
 
@@ -107,7 +108,7 @@ database can open or close an alert.
 | 3 | Shadow week | Skipped 2026-09-10 — no real customers yet; replaced by the fixture tests and a two-day consistency query (DEVLOG) |
 | 4 | Cut over: SQL sweep → `alert_logs`; `sweepForSilence` deleted; thresholds in the trigger; ingest window + dedup; sender hold | Live 2026-09-10 |
 | 5 | pg_net-triggered delivery; remove VPS alert crontab; drop `job_heartbeats`; health check reads `platform_status` | **Deferred 2026-09-10.** The sender already holds when the VPS is down and the watchdog reports it, so the VPS staying in the sending path costs nothing. Known residual: if pg_cron itself stops, the sweep and the watchdog stop together and only the card shows it; the daily health check still reads `job_heartbeats`, which the sender keeps writing. Accepted for now. |
-| 6 | Pages read `last_reading_at` | **Deferred 2026-09-10.** Cosmetic: pages still scan readings for "last reading", but alerting no longer depends on that path. |
+| 6 | Pages read `last_reading_at` | **Partly done.** The customer dashboard reads the snapshot since 2026-12-18 (a readings scan had timed out and shown every sensor offline); the sensor and admin pages still scan. Alerting never depended on that path. |
 
 ## Where this leaves things
 

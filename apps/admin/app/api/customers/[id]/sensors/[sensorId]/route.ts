@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
+import { SENSOR_NAME_MAX_LENGTH } from '@senso/status';
 import { validateThresholds } from '@senso/thresholds';
 import { failureResponse, isDenied, readJson, requireAdmin, type AdminContext } from '@/lib/billing/route-helpers';
-import { BillingInputError, MAX_LABEL, optionalUuid, requireText, requireUuid } from '@/lib/billing/validate';
+import { BillingInputError, optionalUuid, requireText, requireUuid } from '@/lib/billing/validate';
 
 type Params = { params: Promise<{ id: string; sensorId: string }> };
 
@@ -31,7 +32,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const customerId = requireUuid(id, 'customer');
     const sensorId = requireUuid(rawSensorId, 'sensor');
     const body = await readJson(request);
-    const name = requireText(body.name, 'Sensor name', MAX_LABEL);
+    const name = requireText(body.name, 'Sensor name', SENSOR_NAME_MAX_LENGTH);
     const gatewayId = optionalUuid(body.gatewayId, 'gateway');
     const limits = validateThresholds(body.minTemp, body.maxTemp);
     if (!limits.ok) throw new BillingInputError(limits.error);

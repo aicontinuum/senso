@@ -2,6 +2,8 @@
 // ("19 Sep 2026") because that is what the ops staff read; money prints in
 // the pricing currency from SENSO.md with no decimals unless there are some.
 
+import { DAY_MS } from '@senso/status';
+
 export const CURRENCY = 'QAR';
 
 const dateFormatter = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -31,8 +33,6 @@ export function parseMoney(value: string | number | null | undefined): number {
   const n = typeof value === 'number' ? value : Number.parseFloat(value);
   return Number.isFinite(n) ? n : 0;
 }
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Today as a date-only ISO string, in UTC to match Postgres' current_date. */
 export function todayIso(now: number = Date.now()): string {

@@ -2,7 +2,9 @@
 // caller is an admin, parse the body, and turn a failure into a response
 // that says only what the client needs. Detailed errors go to the server log.
 
+import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { sameOriginRequest } from '@senso/security';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { BillingInputError } from '@/lib/billing/validate';
@@ -17,6 +19,12 @@ export type Denied = { response: NextResponse };
 const ADMIN_ROLE = 'admin';
 
 export async function requireAdmin(): Promise<AdminContext | Denied> {
+  // Every admin route mutates, and every one is called from this site's own
+  // pages, so a request whose Origin names another site is refused before
+  // the session is even read. Cross-site requests cannot strip the header.
+  if (!sameOriginRequest(await headers())) {
+    return { response: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
+  }
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || user.app_metadata?.role !== ADMIN_ROLE) {

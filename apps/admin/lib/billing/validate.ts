@@ -120,7 +120,9 @@ export function requireTermMonths(value: unknown): TermMonths {
 }
 
 export function requireUuid(value: unknown, field: string): string {
-  if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) throw new BillingInputError(`${field} is invalid`);
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+    throw new BillingInputError(`${field} is invalid`);
+  }
   return value;
 }
 

@@ -108,4 +108,4 @@ export function thresholdSummary(
 }
 
 // The limits a customer may set are checked by the rules both sites share.
-export { THRESHOLD_MIN_C, THRESHOLD_MAX_C, validateThresholds } from '@senso/thresholds';
+export { THRESHOLD_MIN_C, THRESHOLD_MAX_C, DEFAULT_MIN_TEMP_C, DEFAULT_MAX_TEMP_C, validateThresholds } from '@senso/thresholds';

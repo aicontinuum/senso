@@ -6,6 +6,11 @@
 export const THRESHOLD_MIN_C = -80;
 export const THRESHOLD_MAX_C = 100;
 
+/** The range a sensor is given before anyone sets one: a fridge's
+ *  usual safe band, shown as the starting point in the limits form. */
+export const DEFAULT_MIN_TEMP_C = 2;
+export const DEFAULT_MAX_TEMP_C = 8;
+
 function asFiniteNumber(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'string' && value.trim() !== '') {

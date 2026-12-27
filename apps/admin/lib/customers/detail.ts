@@ -29,11 +29,14 @@ export type CustomerDetail = {
 type SensorSource = { id: string; name: string; status: string; gateway_id: string; commissioned_at: string | null; hardware_id: string | null };
 
 export async function loadCustomerDetail(admin: Admin, id: string, now: number = Date.now()): Promise<CustomerDetail | null> {
-  const { data: customer } = await admin
+  const { data: customer, error } = await admin
     .from('customers')
     .select('id, name, email, contact_name, phone, status, suspended_at, created_at, alert_recipients, is_group, is_test, alert_grace_minutes')
     .eq('id', id)
-    .single();
+    .maybeSingle();
+  // A failed read is not "no such customer": that page would read as a
+  // deletion. It throws, and the error boundary says something went wrong.
+  if (error) throw new Error(`customer read: ${error.code} ${error.message}`);
   if (!customer) return null;
 
   // A group has no devices to load; its page is its members.
@@ -73,7 +76,7 @@ export async function loadCustomerDetail(admin: Admin, id: string, now: number =
   const batteryBySensor = new Map<string, number | null>();
   if (sensorIds.length > 0) {
     const sinceStale = new Date(now - SENSOR_STALE_MS).toISOString();
-    const [{ data: freshReadings }, latestReadings] = await Promise.all([
+    const [{ data: freshReadings, error: readingsError }, latestReadings] = await Promise.all([
       admin
         .from('readings')
         .select('sensor_id, recorded_at')
@@ -89,6 +92,8 @@ export async function loadCustomerDetail(admin: Admin, id: string, now: number =
           .maybeSingle(),
       )),
     ]);
+    // A dropped read must not show every sensor offline as if it were fact.
+    if (readingsError) throw new Error(`readings read: ${readingsError.code} ${readingsError.message}`);
     for (const r of freshReadings ?? []) freshReadingBySensor.set(r.sensor_id, r.recorded_at);
     for (const { data } of latestReadings) {
       if (data) batteryBySensor.set(data.sensor_id, data.battery_v);

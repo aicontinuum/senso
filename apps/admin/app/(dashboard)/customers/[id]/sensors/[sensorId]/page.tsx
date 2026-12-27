@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isSensorOnline } from '@senso/status';
+import { DEFAULT_MIN_TEMP_C, DEFAULT_MAX_TEMP_C } from '@senso/thresholds';
 import { SensorSettingsClient } from './SensorSettingsClient';
 import { CommissioningPanel } from './CommissioningPanel';
 import { RecoveredReadingsCard } from '@/components/customers/RecoveredReadingsCard';
@@ -33,13 +34,14 @@ export default async function SensorSettingsPage({
 
   // Freshness-based status, same rules as everywhere else — the raw flag
   // never flips for a sensor that dies silently.
-  const { data: latestReading } = await admin
+  const { data: latestReading, error: latestError } = await admin
     .from('readings')
     .select('recorded_at')
     .eq('sensor_id', sensorId)
     .order('recorded_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (latestError) throw new Error(`latest reading read: ${latestError.code} ${latestError.message}`);
 
   const { data: alertConfigs } = await admin
     .from('alert_configs')
@@ -61,8 +63,8 @@ export default async function SensorSettingsPage({
           status: isSensorOnline(sensor.status, latestReading?.recorded_at) ? 'online' : 'offline',
           gatewayId: sensor.gateway_id,
           hardwareId: sensor.hardware_id ?? '',
-          minTemp: belowMin?.threshold ?? 2,
-          maxTemp: aboveMax?.threshold ?? 8,
+          minTemp: belowMin?.threshold ?? DEFAULT_MIN_TEMP_C,
+          maxTemp: aboveMax?.threshold ?? DEFAULT_MAX_TEMP_C,
         }}
         gateways={(gateways ?? []).map(g => ({ id: g.id, name: g.name ?? g.id }))}
       />

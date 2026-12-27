@@ -102,3 +102,10 @@ const EUI_TAIL = 4;
 export function networkName(kind: "gateway" | "sensor", eui: string): string {
   return `${kind === "gateway" ? "G" : "S"}-${eui.slice(-EUI_TAIL).toUpperCase()}`;
 }
+
+/** One day, for "last 24 hours" windows. */
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The longest sensor name either site accepts; the database enforces the
+ *  same (sensors_name_length, 20261227_customer_write_guards.sql). */
+export const SENSOR_NAME_MAX_LENGTH = 60;

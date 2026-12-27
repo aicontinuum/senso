@@ -170,7 +170,8 @@ Platform (no customer)
   Maintained by a trigger on `alert_configs`, because thresholds are written from the
   customer API, the admin API and the SQL console and only the database sees all three.
 - **One `alert_logs` row per incident**, enforced by partial unique indexes on the open
-  ones. `notify_count` tracks the immediate / +30 min / +2 h reminder schedule;
+  ones. `notify_count` tracks the first email (after the customer's grace period,
+  `customers.alert_grace_minutes`, default 45 min) and the +30 min / +2 h reminders;
   `notifying_at` is a send lease, not a flag.
 
 - `readings.temperature` is **`TempC_DS`**, the external probe — *not* `TempC_SHT`, which
@@ -213,8 +214,10 @@ design system does not cover print geometry.
   (admin) on Vercel, DNS at Cloudflare, with Supabase's Site URL and redirect allowlist
   pointed at them.
 - **Email alerting is live** — Resend, sending from `sensoqa.com`. Threshold breaches and
-  sensor silence both raise alerts; each is emailed immediately, again after 30 minutes,
-  again after 2 hours, then goes quiet until it resolves. No all-clear email, no quiet
+  sensor silence both raise alerts. A threshold breach is emailed once it has stayed open
+  for the customer's grace period (`alert_grace_minutes`, default 45, set in admin); a
+  silent sensor is emailed at once. Each is reminded after 30 minutes and again after
+  2 hours, then goes quiet until it resolves. No all-clear email, no quiet
   hours. **Customers are not emailed about gateways** — `gateways.last_seen_at` is derived
   from readings, so it says nothing a silent sensor does not, and a dark site is ours to
   fix: it shows on the admin dashboard instead.

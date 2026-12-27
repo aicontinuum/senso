@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { SENSOR_NAME_MAX_LENGTH } from '@senso/status';
 import { failureResponse, isDenied, readJson, requireAdmin } from '@/lib/billing/route-helpers';
 import { BillingInputError, MAX_LABEL, requireText, requireUuid } from '@/lib/billing/validate';
 import { normaliseDevEui, isValidDevEui } from '@/lib/deveui';
@@ -16,7 +17,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const customerId = requireUuid((await params).id, 'customer');
     const body = await readJson(request);
     const gatewayId = requireUuid(body.gatewayId, 'gateway');
-    const name = requireText(body.name, 'Sensor name', MAX_LABEL);
+    const name = requireText(body.name, 'Sensor name', SENSOR_NAME_MAX_LENGTH);
     const devEui = normaliseDevEui(requireText(body.hardwareId, 'DevEUI', MAX_LABEL));
     if (!isValidDevEui(devEui)) {
       throw new BillingInputError('Invalid DevEUI — expected 16 hex characters, e.g. a840419edb62011c');

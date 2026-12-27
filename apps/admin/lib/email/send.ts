@@ -30,6 +30,10 @@ export async function sendEmail(params: {
   /** Overrides ALERT_REPLY_TO for this message (invoices reply to billing). */
   replyTo?: string;
   attachments?: EmailAttachment[];
+  /** Names this message so a repeat of the same send is not a second copy:
+   *  Resend keeps the key for 24 hours and answers a repeat with the first
+   *  result. */
+  idempotencyKey?: string;
 }): Promise<SendResult> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.ALERT_FROM_EMAIL;
@@ -49,11 +53,14 @@ export async function sendEmail(params: {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
+        ...(params.idempotencyKey ? { "Idempotency-Key": params.idempotencyKey } : {}),
       },
       body: JSON.stringify({
         from,
         to: params.to,
-        subject: params.subject,
+        // A line break in a subject is a header injection in the making;
+        // sensor names are customer text, so it is folded here, once.
+        subject: params.subject.replace(/[\r\n]+/g, " "),
         text: params.text,
         html: params.html,
         ...(params.replyTo ?? process.env.ALERT_REPLY_TO
@@ -69,12 +76,13 @@ export async function sendEmail(params: {
     });
 
     if (!response.ok) {
-      const body = await response.text().catch(() => "");
-      // Logged, not returned to any client — this route has no user-facing
-      // caller, but the body can echo recipient addresses.
+      // Resend's error body can echo the recipient addresses, which must
+      // not land in the log; its `name` and `message` fields say enough.
+      const detail = (await response.json().catch(() => ({}))) as { name?: string; message?: string };
       console.error("[alerts] resend rejected the send", {
         status: response.status,
-        body: body.slice(0, 500),
+        name: detail.name ?? null,
+        message: (detail.message ?? "").replace(/[^\s@]+@[^\s@]+/g, "[address]").slice(0, 200),
       });
       return { ok: false, error: `resend_${response.status}` };
     }

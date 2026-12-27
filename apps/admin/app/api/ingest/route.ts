@@ -42,6 +42,8 @@ type ChirpStackUplink = {
   data?: string;
   fPort?: number;
   object?: Record<string, unknown>;
+  /** `rxInfo` also carries an `nsTime`; it has been seen three hours out
+   *  while `time` was right, so it is deliberately not read. */
   rxInfo?: { gatewayId?: string; rssi?: number; snr?: number }[];
   txInfo?: { modulation?: { lora?: { spreadingFactor?: number } } };
   regionConfigId?: string;
@@ -66,6 +68,22 @@ async function recordFailure(
   if (error) console.error('[ingest] could not record the loss', error);
 }
 
+/** The fields the route reads directly, checked for type before use. Returns
+ *  the first problem, or null when the body is usable. */
+function uplinkShapeError(body: unknown): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'Body must be a JSON object';
+  const b = body as Record<string, unknown>;
+  const info = b.deviceInfo;
+  if (info !== undefined && (!info || typeof info !== 'object' || Array.isArray(info))) return 'deviceInfo must be an object';
+  const devEui = (info as Record<string, unknown> | undefined)?.devEui;
+  if (devEui !== undefined && typeof devEui !== 'string') return 'deviceInfo.devEui must be a string';
+  if (b.data !== undefined && typeof b.data !== 'string') return 'data must be a base64 string';
+  if (b.time !== undefined && typeof b.time !== 'string') return 'time must be a string';
+  if (b.rxInfo !== undefined && !Array.isArray(b.rxInfo)) return 'rxInfo must be an array';
+  if (b.object !== undefined && (!b.object || typeof b.object !== 'object' || Array.isArray(b.object))) return 'object must be an object';
+  return null;
+}
+
 /** Decoders sometimes emit numbers as strings; coerce and reject anything unusable. */
 function num(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
@@ -84,6 +102,12 @@ export async function POST(request: Request) {
     body = await request.json() as ChirpStackUplink;
   } catch {
     return NextResponse.json({ error: 'Malformed JSON' }, { status: 400 });
+  }
+  // The shape is ChirpStack's, but a field of the wrong type must be a 400
+  // with a reason, not a thrown TypeError that leaves no ledger row.
+  const shapeError = uplinkShapeError(body);
+  if (shapeError) {
+    return NextResponse.json({ error: shapeError }, { status: 400 });
   }
 
   const admin = createAdminClient();
@@ -109,9 +133,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ignored: 'fport', fPort: body.fPort ?? null });
   }
 
-  if (body.regionConfigId && body.regionConfigId !== EXPECTED_REGION) {
-    console.warn(`[ingest] unexpected region ${body.regionConfigId} for ${body.deviceInfo?.devEui}`);
-    return NextResponse.json({ ignored: 'region', region: body.regionConfigId });
+  // Every ChirpStack uplink names its region; one that does not is not from
+  // our network server, so the check is not skipped for a missing field.
+  if (body.regionConfigId !== EXPECTED_REGION) {
+    console.warn(`[ingest] unexpected region ${body.regionConfigId ?? 'none'} for ${body.deviceInfo?.devEui}`);
+    return NextResponse.json({ ignored: 'region', region: body.regionConfigId ?? null });
   }
 
   const devEui = body.deviceInfo?.devEui?.trim().toLowerCase();
@@ -153,6 +179,49 @@ export async function POST(request: Request) {
     return NextResponse.json({ ignored: 'unknown_device', devEui });
   }
 
+  // When this packet arrived, as ChirpStack stamps it in `time`. Checked
+  // against the record on 2026-12-27: `time` matched the stored readings to
+  // the millisecond, while `rxInfo.nsTime` on the same uplink was three
+  // hours behind, so `time` is the clock and nothing else is consulted.
+  // Bounded on both sides below.
+  //
+  // Ahead of now: a bad clock writing a future `recorded_at` would, since that
+  // column is the upsert conflict key, silently swallow the real reading for
+  // that slot later — so anything beyond the allowed skew is clamped to now.
+  //
+  // Behind now: anything older than the window is refused outright. A retry
+  // through an outage arrives within hours; a reading claiming to be from last
+  // month is either a broken clock or someone holding the ingest secret trying
+  // to re-file the past. The record is append-only and the past is not for
+  // re-filing. 200, not 4xx: retrying will not make it younger.
+  const nowMs = Date.now();
+  const parsed = body.time ? Date.parse(body.time) : NaN;
+  if (Number.isFinite(parsed) && parsed < nowMs - MAX_READING_AGE_MS) {
+    console.warn(`[ingest] ${devEui}: reading timestamp ${body.time} is older than the window`);
+    return NextResponse.json({ ignored: 'stale_reading', devEui });
+  }
+  const recordedAt = Number.isFinite(parsed) && parsed <= nowMs + MAX_CLOCK_SKEW_MS
+    ? new Date(parsed).toISOString()
+    : new Date(nowMs).toISOString();
+
+  // Mark the receiving gateway(s) alive before the packet is judged: a
+  // gateway relaying anything from a known sensor is by definition reachable,
+  // whether the packet turns out to be a reading, a recovered batch, or a
+  // probe fault. Stamping only stored readings made a sensor with an unseated
+  // probe take its gateway "offline" with it. Bookkeeping: a failure here is
+  // retried and then logged, never returned.
+  const gatewayIds = [...new Set((body.rxInfo ?? []).map(r => r.gatewayId).filter(Boolean))] as string[];
+  if (gatewayIds.length > 0) {
+    await retry(
+      'gateway last_seen stamp',
+      () => admin
+        .from('gateways')
+        .update({ is_online: true, last_seen_at: recordedAt })
+        .in('mac_address', gatewayIds)
+        .is('decommissioned_at', null),
+    );
+  }
+
   // 5. An answer from the sensor's memory. Same port as a live reading, told
   //    apart by its status byte; its readings carry their own times, so it
   //    never reaches the live path below, which would stamp them all "now".
@@ -183,27 +252,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ ignored: 'implausible_temperature', devEui });
   }
 
-  // Timestamp is ChirpStack's receive time, bounded on both sides.
-  //
-  // Ahead of now: a bad clock writing a future `recorded_at` would, since that
-  // column is the upsert conflict key, silently swallow the real reading for
-  // that slot later — so it is clamped to now.
-  //
-  // Behind now: anything older than the window is refused outright. A retry
-  // through an outage arrives within hours; a reading claiming to be from last
-  // month is either a broken clock or someone holding the ingest secret trying
-  // to re-file the past. The record is append-only and the past is not for
-  // re-filing. 200, not 4xx: retrying will not make it younger.
-  const nowMs = Date.now();
-  const parsed = body.time ? Date.parse(body.time) : NaN;
-  if (Number.isFinite(parsed) && parsed < nowMs - MAX_READING_AGE_MS) {
-    console.warn(`[ingest] ${devEui}: reading timestamp ${body.time} is older than the window`);
-    return NextResponse.json({ ignored: 'stale_reading', devEui });
-  }
-  const recordedAt = Number.isFinite(parsed) && parsed <= nowMs + MAX_CLOCK_SKEW_MS
-    ? new Date(parsed).toISOString()
-    : new Date(nowMs).toISOString();
-
   const rx = body.rxInfo?.[0];
 
   const reading = {
@@ -211,9 +259,9 @@ export async function POST(request: Request) {
     temperature,
     humidity: num(body.object?.Hum_SHT),
     battery_v: num(body.object?.BatV),
-    rssi: rx?.rssi ?? null,
-    snr: rx?.snr ?? null,
-    spreading_factor: body.txInfo?.modulation?.lora?.spreadingFactor ?? null,
+    rssi: num(rx?.rssi),
+    snr: num(rx?.snr),
+    spreading_factor: num(body.txInfo?.modulation?.lora?.spreadingFactor),
     recorded_at: recordedAt,
     dedup_id: body.deduplicationId ?? null,
   };
@@ -239,21 +287,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Could not store reading' }, { status: 503 });
   }
   const duplicate = Boolean(insertError) || !inserted || inserted.length === 0;
-
-  // Mark the receiving gateway(s) alive. This replaces the Pi's heartbeat.sh —
-  // a gateway relaying uplinks is by definition reachable. Bookkeeping: a
-  // failure here is retried and then logged, never returned.
-  const gatewayIds = [...new Set((body.rxInfo ?? []).map(r => r.gatewayId).filter(Boolean))] as string[];
-  if (gatewayIds.length > 0) {
-    await retry(
-      'gateway last_seen stamp',
-      () => admin
-        .from('gateways')
-        .update({ is_online: true, last_seen_at: recordedAt })
-        .in('mac_address', gatewayIds)
-        .is('decommissioned_at', null),
-    );
-  }
 
   if (duplicate) {
     return NextResponse.json({ accepted: 0, duplicate: true });

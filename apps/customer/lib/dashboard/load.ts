@@ -3,11 +3,12 @@
 // page component stays pure.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isGatewayOnline, isSensorOnline } from "@senso/status";
+import { isGatewayOnline, isSensorOnline, DAY_MS } from "@senso/status";
 import { ALL_BRANCHES, BRANCH_PARAM, groupByBranch, hasBranches, selectedBranch, sortBranchesByAttention, type BranchTally } from "@/lib/branches";
 import { loadScope, siteOfGateway, type Site, type ViewScope } from "@/lib/scope";
 import type { CustomerRecord } from "@/lib/supabase/get-customer";
 import type { Sensor, AlertConfig } from "@senso/types";
+import { DEFAULT_MIN_TEMP_C, DEFAULT_MAX_TEMP_C } from "@/lib/thresholds";
 
 export type DashboardData = {
   now: number;
@@ -73,6 +74,7 @@ export async function loadDashboard(
       }) => ({
         ...s,
         gatewayId: g.id,
+        customerId: g.customer_id,
         branchId: siteOfGateway(scope, g),
       })),
   );
@@ -86,13 +88,16 @@ export async function loadDashboard(
   const alertConfigIds = (allAlertConfigs ?? []).map((c) => c.id);
   const configToSensor = new Map((allAlertConfigs ?? []).map((c) => [c.id, c.sensor_id]));
 
+  // Temperature alerts only: an offline alert is a connectivity event, often
+  // a whole site at once, and would swamp the number that is meant to say how
+  // the fridges are doing. The Alerts page lists both kinds.
   const [{ data: activeAlertLogs }, { data: recentAlertLogs }] =
     await Promise.all([
       alertConfigIds.length > 0
         ? supabase.from("alert_logs").select("alert_config_id").in("alert_config_id", alertConfigIds).eq("is_resolved", false)
         : { data: [] as { alert_config_id: string }[] },
       alertConfigIds.length > 0
-        ? supabase.from("alert_logs").select("alert_config_id").in("alert_config_id", alertConfigIds).gte("triggered_at", new Date(now - 24 * 60 * 60 * 1000).toISOString())
+        ? supabase.from("alert_logs").select("alert_config_id").in("alert_config_id", alertConfigIds).gte("triggered_at", new Date(now - DAY_MS).toISOString())
         : { data: [] as { alert_config_id: string }[] },
     ]);
 
@@ -141,8 +146,8 @@ export async function loadDashboard(
       configMap.set(sid, {
         id: cfgs[0].id,
         sensorId: sid,
-        minTemp: belowMin?.threshold ?? 2,
-        maxTemp: aboveMax?.threshold ?? 8,
+        minTemp: belowMin?.threshold ?? DEFAULT_MIN_TEMP_C,
+        maxTemp: aboveMax?.threshold ?? DEFAULT_MAX_TEMP_C,
         emailRecipients: Array.isArray(cfgs[0].email_recipients) ? cfgs[0].email_recipients as string[] : [],
       });
     }
@@ -154,7 +159,7 @@ export async function loadDashboard(
     return {
       id: s.id,
       gatewayId: s.gatewayId,
-      customerId: customer.id,
+      customerId: s.customerId,
       name: s.name,
       status: sensorOnlineById.get(s.id) ? 'online' : 'offline',
       batteryLevel: s.battery_level ?? undefined,

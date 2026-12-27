@@ -22,6 +22,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { error } = await ctx.admin.auth.admin.updateUserById(customer.auth_user_id, { password });
     if (error) throw new Error(`${error.code ?? ''} ${error.message}`);
 
+    // A new password means the old sessions are not wanted: whoever held
+    // one is signed out everywhere and must use the new credentials. (The
+    // auth admin signOut takes a session token, not a user id, so the
+    // sessions are ended in the database instead.)
+    const { error: signOutError } = await ctx.admin.rpc('end_customer_sessions', { p_auth_user_id: customer.auth_user_id });
+    if (signOutError) console.error('[api] could not end sessions after password change', { customerId, code: signOutError.code });
+
+    console.info(`[api] password set for customer ${customerId} by ${ctx.actorId}`);
     return NextResponse.json({ success: true });
   } catch (error) {
     return failureResponse('update password', error);

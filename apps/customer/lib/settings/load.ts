@@ -29,7 +29,7 @@ export async function loadSettings(supabase: SupabaseClient, customer: CustomerR
     loadBranches(supabase, customer.id),
     supabase
       .from("gateways")
-      .select("id, name, branch_id, is_online, firmware_version, last_seen_at, sensors (id, name, status, decommissioned_at)")
+      .select("id, name, branch_id, is_online, firmware_version, last_seen_at, sensors (id, name, status, decommissioned_at, last_reading_at)")
       .eq("customer_id", customer.id)
       .is("decommissioned_at", null),
   ]);
@@ -38,21 +38,16 @@ export async function loadSettings(supabase: SupabaseClient, customer: CustomerR
   const allSensors = (gateways ?? []).flatMap(
     (g) => (g.sensors ?? [])
       .filter((s: { decommissioned_at: string | null }) => s.decommissioned_at === null)
-      .map((s: { id: string; name: string; status: string }) => ({
+      .map((s: { id: string; name: string; status: string; last_reading_at: string | null }) => ({
         ...s,
         gatewayId: g.id,
       })),
   );
-  const sensorIds = allSensors.map((s) => s.id);
 
-  // Latest reading per sensor, for freshness-based online/offline
-  const { data: lastReadings } = sensorIds.length > 0
-    ? await supabase.from("readings").select("sensor_id, recorded_at").in("sensor_id", sensorIds).order("recorded_at", { ascending: false })
-    : { data: [] as { sensor_id: string; recorded_at: string }[] };
-  const lastReadingAtBySensor = new Map<string, string>();
-  for (const r of lastReadings ?? []) {
-    if (!lastReadingAtBySensor.has(r.sensor_id)) lastReadingAtBySensor.set(r.sensor_id, r.recorded_at);
-  }
+  // Freshness comes from the snapshot on the sensor row, as on the dashboard.
+  // This page used to sort the customer's whole reading history newest-first
+  // with no limit: the query that timed out on 2026-12-18 and showed every
+  // sensor offline.
 
   const customerShape: Customer = {
     id: customer.id,
@@ -69,7 +64,7 @@ export async function loadSettings(supabase: SupabaseClient, customer: CustomerR
     gatewayId: s.gatewayId,
     customerId: customer.id,
     name: s.name,
-    status: isSensorOnline(s.status, lastReadingAtBySensor.get(s.id), now) ? "online" : "offline",
+    status: isSensorOnline(s.status, s.last_reading_at ?? undefined, now) ? "online" : "offline",
   }));
 
   const gatewayShapes: Gateway[] = (gateways ?? []).map((g) => ({
