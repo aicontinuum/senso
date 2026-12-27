@@ -313,6 +313,15 @@ Vercel project. These were left as placeholders by decision when it went up.
   pre-filled ("Hi Senso, I'd like to inquire about temperature monitoring for
   my business."). No script beyond the mobile menu.
 
+- [ ] **One limit, not both.** The owner wants a sensor to carry only a
+  min or only a max (a freezer with no upper concern, a fridge watched only
+  for warming). Today `validateThresholds` requires both and the dashboard
+  fills a missing side with 2/8, so a one-limit sensor would show "out of
+  range" with no alert behind it. Needs: nullable limits in the type and
+  both save routes, `isOutOfRange`/`RangeTrack`/`formatThreshold`/the chart
+  handling an open side, and both limit forms allowing a blank. The trigger
+  already judges each limit on its own.
+
 - [ ] **Confirm the copy's claims.** Reviewed 2026-12-27; the pages still say
   things the product does not do, and the fix is a copy decision:
   - humidity "for every unit" (stored, never shown in the customer app);

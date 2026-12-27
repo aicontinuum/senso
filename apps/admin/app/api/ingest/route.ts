@@ -42,10 +42,9 @@ type ChirpStackUplink = {
   data?: string;
   fPort?: number;
   object?: Record<string, unknown>;
-  /** `nsTime` is the network server's own receive time, NTP-disciplined on
-   *  the VPS; `time` above can be the gateway's clock, which has been seen
-   *  three hours out. */
-  rxInfo?: { gatewayId?: string; rssi?: number; snr?: number; nsTime?: string }[];
+  /** `rxInfo` also carries an `nsTime`; it has been seen three hours out
+   *  while `time` was right, so it is deliberately not read. */
+  rxInfo?: { gatewayId?: string; rssi?: number; snr?: number }[];
   txInfo?: { modulation?: { lora?: { spreadingFactor?: number } } };
   regionConfigId?: string;
 };
@@ -180,9 +179,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ignored: 'unknown_device', devEui });
   }
 
-  // When this packet arrived, as the network server saw it: that clock is
-  // the VPS's, kept by NTP. `time` is only a fallback, since a gateway's
-  // own clock has been seen hours out. Bounded on both sides below.
+  // When this packet arrived, as ChirpStack stamps it in `time`. Checked
+  // against the record on 2026-12-28: `time` matched the stored readings to
+  // the millisecond, while `rxInfo.nsTime` on the same uplink was three
+  // hours behind, so `time` is the clock and nothing else is consulted.
+  // Bounded on both sides below.
   //
   // Ahead of now: a bad clock writing a future `recorded_at` would, since that
   // column is the upsert conflict key, silently swallow the real reading for
@@ -194,10 +195,9 @@ export async function POST(request: Request) {
   // to re-file the past. The record is append-only and the past is not for
   // re-filing. 200, not 4xx: retrying will not make it younger.
   const nowMs = Date.now();
-  const receivedIso = body.rxInfo?.find((r) => typeof r.nsTime === 'string')?.nsTime ?? body.time;
-  const parsed = receivedIso ? Date.parse(receivedIso) : NaN;
+  const parsed = body.time ? Date.parse(body.time) : NaN;
   if (Number.isFinite(parsed) && parsed < nowMs - MAX_READING_AGE_MS) {
-    console.warn(`[ingest] ${devEui}: reading timestamp ${receivedIso} is older than the window`);
+    console.warn(`[ingest] ${devEui}: reading timestamp ${body.time} is older than the window`);
     return NextResponse.json({ ignored: 'stale_reading', devEui });
   }
   const recordedAt = Number.isFinite(parsed) && parsed <= nowMs + MAX_CLOCK_SKEW_MS

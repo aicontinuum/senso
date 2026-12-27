@@ -220,8 +220,6 @@ logic), every finding verified by hand before anything was changed.
 - One branch that could not build its email took the whole run down and
   starved every other customer's alerts behind it. Each branch now fails
   alone and releases its own alerts.
-- A sensor could be activated with no temperature limits and never alert.
-  Activation now refuses until both limits exist.
 
 **Offline when it is not (fixed).**
 - After a platform outage the sweep compared every sensor against the
@@ -232,9 +230,11 @@ logic), every finding verified by hand before anything was changed.
 - Ingest stamped the gateway alive only after a reading was stored, so a
   sensor with an unseated probe took its gateway "dark" with it. The stamp
   now happens for any packet from a known sensor.
-- `recorded_at` came from ChirpStack's `time`, which is the gateway's clock
-  and has been seen three hours out (clamped to now, so far harmlessly).
-  It now prefers `rxInfo.nsTime`, the network server's NTP clock.
+- `recorded_at` stays ChirpStack's `time`. A reviewer suspected it was the
+  gateway's clock because an October uplink showed `rxInfo.nsTime` three
+  hours apart from it; checked against the stored readings on 12-28, `time`
+  matched to the millisecond and `nsTime` was the wrong one. A change to
+  prefer `nsTime` was made and reverted the same day, before main.
 - The customer Settings page still sorted the whole reading history with no
   limit, the query that timed out on 12-18 and showed everything offline.
   It reads the sensor snapshot now, like the dashboard.
@@ -276,6 +276,12 @@ logic), every finding verified by hand before anything was changed.
 - Removed: dead Supabase singletons in both apps, Next scaffold images,
   `@senso/mock-data` and `@radix-ui/react-label` dependencies. Added on
   www: Permissions-Policy, robots.txt, sitemap.xml.
+
+**Limits are optional, by decision.** A sensor with no limits is monitoring
+only (no alerts, dashboard says "No limit set"); that is a product choice,
+not a gap, so the activation guard added during the review was removed.
+Saving only one of the two limits is not yet possible from either site;
+see TODO.
 
 **Known and deliberately left.** The grace period restarts when an alert
 closes: a fridge out of range for 44 minutes and back for one reading

@@ -43,24 +43,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ error: 'Sensor is already in service' }, { status: 409 });
     }
 
-    // A sensor in service with no limits never raises a threshold alert, and
-    // nothing would say so: the dashboard shows "No limit set" and the
-    // emails simply never come. Both limits must exist before the record
-    // starts.
-    const { data: limits, error: limitsError } = await ctx.admin
-      .from('alert_configs')
-      .select('type')
-      .eq('sensor_id', sensorId)
-      .in('type', ['min', 'max']);
-    if (limitsError) throw new Error(`${limitsError.code} ${limitsError.message}`);
-    const types = new Set((limits ?? []).map((l) => l.type));
-    if (!types.has('min') || !types.has('max')) {
-      return NextResponse.json(
-        { error: 'Set both temperature limits before activating this sensor.' },
-        { status: 409 },
-      );
-    }
-
     const commissionedAt = new Date().toISOString();
     const { error: updateError } = await ctx.admin
       .from('sensors').update({ commissioned_at: commissionedAt }).eq('id', sensorId);
