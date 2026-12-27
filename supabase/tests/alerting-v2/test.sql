@@ -108,8 +108,24 @@ select assert(platform_is_down(), 'platform_is_down: chirpstack not answering');
 update platform_status set vps_last_seen_at = now(), chirpstack_ok = true;
 select assert(not platform_is_down(), 'platform_is_down: healthy');
 
+-- ── Sweep, just after recovery (20261227_sweep_after_recovery) ──────────────
+-- The held sweep above stamped down_last_seen_at. Until a full window has
+-- passed since then, every sensor is stale by the outage and none may be
+-- opened; closing still runs.
+select assert((select down_last_seen_at is not null from platform_status), 'held sweep stamped down_last_seen_at');
+select sweep_offline_sensors() as recovery_sweep \gset
+select assert((:'recovery_sweep'::jsonb ->> 'openingHeld')::boolean, 'sweep after recovery holds opening');
+select assert((:'recovery_sweep'::jsonb ->> 'sensorsOffline')::int = 0, 'sweep after recovery opens nothing');
+select assert((select count(*) = 0 from alert_logs where kind = 'sensor_offline' and sensor_id <> '00000000-0000-0000-0000-000000000006'), 'nothing opened in the recovery window');
+-- Closing is not held: the retired sensor's open alerts go now.
+select assert((:'recovery_sweep'::jsonb ->> 'offlineClosed')::int = 1, 'recovery sweep still closes the retired sensor offline alert');
+select assert((:'recovery_sweep'::jsonb ->> 'strandedAlertsClosed')::int = 1, 'recovery sweep still closes the stranded threshold alert');
+-- A full window later the hold is over.
+update platform_status set down_last_seen_at = now() - interval '36 minutes';
+
 -- ── Sweep, platform up ──────────────────────────────────────────────────────
 select sweep_offline_sensors() as first_sweep \gset
+select assert(not (:'first_sweep'::jsonb ->> 'openingHeld')::boolean, 'hold lifted a window after recovery');
 select assert((:'first_sweep'::jsonb ->> 'sensorsOffline')::int = 2, 'sweep opens silent36 and neverheard, not silent34');
 select assert((select count(*) = 1 from alert_logs where kind = 'sensor_offline' and sensor_id = '00000000-0000-0000-0000-000000000003' and is_resolved = false), 'silent36 opened');
 select assert((select triggered_at = now() - interval '36 minutes' from alert_logs where kind = 'sensor_offline' and sensor_id = '00000000-0000-0000-0000-000000000003'), 'offline triggered_at is the last reading time');
@@ -118,7 +134,7 @@ select assert((select count(*) = 0 from alert_logs where kind = 'sensor_offline'
 select assert((select count(*) = 0 from alert_logs where kind = 'sensor_offline' and sensor_id = '00000000-0000-0000-0000-000000000005'), 'uncommissioned not opened');
 select assert((select is_resolved from alert_logs where kind = 'sensor_offline' and sensor_id = '00000000-0000-0000-0000-000000000006'), 'retired sensor offline alert closed');
 select assert((select is_resolved from alert_logs where alert_config_id = '00000000-0000-0000-0000-0000000000f6'), 'retired sensor stranded threshold alert closed');
-select assert((:'first_sweep'::jsonb ->> 'strandedAlertsClosed')::int = 1, 'stranded count reported');
+select assert((:'first_sweep'::jsonb ->> 'strandedAlertsClosed')::int = 0, 'stranded alert was already closed by the recovery sweep');
 select assert((select count(*) >= 1 from job_runs where job = 'sweep' and ok), 'sweep recorded in job_runs');
 select assert((select sweep_last_ok_at > now() - interval '1 minute' from platform_status), 'sweep stamped platform_status');
 
