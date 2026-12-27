@@ -194,6 +194,19 @@ an outsider seeing nothing of the group, grants, the definer function.
 - Routes `POST /api/customers/[id]/members` and `DELETE …/members/[memberId]`,
   admin-only; the database's guards come back as 409 in their own words.
 
+## 2026-12-27 — Backfill window widened from 48 hours to 7 days
+
+Kamachi's gateway went silent at 16:33 UTC (power or internet at the
+restaurant; ChirpStack showed it offline, the VPS and ingest were healthy).
+The question came up: how long can a site be down before readings are lost?
+
+The 48-hour window was our own caution, not a hardware limit. The LHT65N
+stores about 3,300 readings, roughly 34 days at 15 minutes, so that is the
+true ceiling. `BACKFILL_MAX_AGE_MS` is now 7 days: covers a long weekend
+plus a slow site, and a replay of a week is about 10 minutes of radio per
+sensor. Going further than 7 days wants a deliberate test of a long replay
+first; the dedup and clock-slack logic has only ever seen two-day gaps.
+
 ## 2026-12-18 — Kamachi's dashboard showed every sensor offline: a query that outgrew its timeout
 
 The customer dashboard said 0 online, 7 offline, no temperatures, while

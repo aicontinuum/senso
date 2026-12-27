@@ -28,9 +28,10 @@ export const SENSOR_REPORTING_INTERVAL_MIN = 15;
 /** A gap worth filling: the previous reading is older than one interval
  *  plus slack, so at least one reading was missed. */
 export const BACKFILL_GAP_MS = (SENSOR_REPORTING_INTERVAL_MIN + 5) * 60 * 1000;
-/** How far back a stored reading may be and still be accepted. Decided
- *  2026-10-02: two days covers a weekend outage. */
-export const BACKFILL_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+/** How far back a stored reading may be and still be accepted. Started at
+ *  two days (2026-10-02); raised to seven on 2026-12-27 after a gateway
+ *  outage, well inside the sensor's own ~34-day memory. */
+export const BACKFILL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** A stored reading this close to one already on record is the same
  *  measurement, seen twice; the sensor's clock is not ours (S-011E ran six
  *  minutes fast on 2026-10-02, drifting about 45 seconds a day between its
