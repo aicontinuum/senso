@@ -268,7 +268,8 @@ An LHT65N keeps every reading it takes. When a sensor's readings resume after a
 gap, `/api/ingest` asks it for the ones it stored meanwhile and files them with
 the times the sensor took them, so the customer's record has no hole
 (`apps/admin/lib/ingest/backfill.ts`; frame layout in UPLINK-FORMAT.md §4).
-Decided 2026-10-02: readings up to 48 hours old are accepted, alerts are
+Decided 2026-10-02, widened 2026-12-27: readings up to 7 days old are accepted
+(the sensor itself holds about 34 days, so that is the hard ceiling), alerts are
 untouched, the customer sees nothing different, the admin sensor page shows a
 count.
 
