@@ -79,6 +79,9 @@ export const config = {
   // would break the sidebar logo on the login page and waste a round-trip on
   // every asset elsewhere.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+    // Only files at the root of /public are skipped: a path with a slash
+    // in it that merely ends in an image extension is a page route and
+    // must still pass the session check.
+    '/((?!_next/static|_next/image|favicon.ico|api/|[^/]+\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 };

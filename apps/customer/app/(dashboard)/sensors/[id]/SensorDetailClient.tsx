@@ -124,7 +124,7 @@ export function SensorDetailClient({ sensor, config, gateway, branchName, manage
       setTimeout(() => setSaved(false), 2500);
       router.refresh();
     } catch {
-      setSaveError('Unexpected error — check console');
+      setSaveError('Something went wrong. Please try again.');
     } finally {
       setSaving(false);
     }

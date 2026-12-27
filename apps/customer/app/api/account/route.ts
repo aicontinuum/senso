@@ -1,21 +1,22 @@
 import { NextResponse } from 'next/server';
-import { getCustomer, requireActiveCustomer } from '@/lib/supabase/get-customer';
+import { requireActiveCustomer } from '@/lib/supabase/get-customer';
 import { createClient } from '@/lib/supabase/server';
 import { isValidTimezone } from '@/lib/timezones';
 import { validateRecipients, RECIPIENTS_MESSAGES } from '@senso/recipients';
 
-export async function GET() {
-  const customer = await getCustomer();
-  if (!customer) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+/** The longest contact name or phone the form accepts. */
+const CONTACT_FIELD_MAX_LENGTH = 120;
 
-  const supabase = await createClient();
-  const { data } = await supabase
-    .from('customers')
-    .select('alert_recipients')
-    .eq('id', customer.id)
-    .single();
-
-  return NextResponse.json({ alertRecipients: (data?.alert_recipients as string[]) ?? [] });
+/** A free-text field from the form: a string within the limit, trimmed, or
+ *  null when cleared. Anything else is a bad request. */
+function optionalField(value: unknown, label: string): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (value === null || value === undefined) return { ok: true, value: null };
+  if (typeof value !== 'string') return { ok: false, error: `${label} must be text.` };
+  const trimmed = value.trim();
+  if (trimmed.length > CONTACT_FIELD_MAX_LENGTH) {
+    return { ok: false, error: `${label} must be ${CONTACT_FIELD_MAX_LENGTH} characters or fewer.` };
+  }
+  return { ok: true, value: trimmed || null };
 }
 
 export async function PATCH(request: Request) {
@@ -23,7 +24,16 @@ export async function PATCH(request: Request) {
   if ('response' in gate) return gate.response;
   const { customer } = gate;
 
-  const { alertRecipients, contactName, phone, timezone } = await request.json();
+  let body: { alertRecipients?: unknown; contactName?: unknown; phone?: unknown; timezone?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Request body must be JSON' }, { status: 400 });
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Request body must be JSON' }, { status: 400 });
+  }
+  const { alertRecipients, contactName, phone, timezone } = body;
 
   const supabase = await createClient();
   const update: Record<string, unknown> = {};
@@ -38,8 +48,16 @@ export async function PATCH(request: Request) {
     }
     update.alert_recipients = result.value;
   }
-  if (contactName !== undefined) update.contact_name = contactName?.trim() || null;
-  if (phone !== undefined) update.phone = phone?.trim() || null;
+  if (contactName !== undefined) {
+    const result = optionalField(contactName, 'Contact name');
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    update.contact_name = result.value;
+  }
+  if (phone !== undefined) {
+    const result = optionalField(phone, 'Phone');
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    update.phone = result.value;
+  }
   if (timezone !== undefined) {
     if (typeof timezone !== 'string' || !isValidTimezone(timezone)) {
       return NextResponse.json({ error: 'Invalid timezone' }, { status: 400 });

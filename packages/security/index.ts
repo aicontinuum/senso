@@ -74,3 +74,23 @@ export function contentSecurityPolicy({ nonce, supabaseUrl, isDev }: CspInput): 
 export function newNonce(): string {
   return Buffer.from(crypto.randomUUID()).toString('base64');
 }
+
+/**
+ * Whether a request came from this site's own pages. Browsers put the
+ * calling page's origin in the Origin header of every cross-site request
+ * and a page cannot remove it, so an Origin naming another host is a
+ * cross-site request and is refused. A request with no Origin at all is a
+ * same-site navigation or a non-browser client, and passes to the next
+ * check (the session, or the bearer token).
+ */
+export function sameOriginRequest(headers: Headers): boolean {
+  const origin = headers.get('origin');
+  if (!origin) return true;
+  const host = headers.get('x-forwarded-host') ?? headers.get('host');
+  if (!host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}

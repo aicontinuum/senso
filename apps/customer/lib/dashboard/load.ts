@@ -8,6 +8,7 @@ import { ALL_BRANCHES, BRANCH_PARAM, groupByBranch, hasBranches, selectedBranch,
 import { loadScope, siteOfGateway, type Site, type ViewScope } from "@/lib/scope";
 import type { CustomerRecord } from "@/lib/supabase/get-customer";
 import type { Sensor, AlertConfig } from "@senso/types";
+import { DEFAULT_MIN_TEMP_C, DEFAULT_MAX_TEMP_C } from "@/lib/thresholds";
 
 export type DashboardData = {
   now: number;
@@ -73,6 +74,7 @@ export async function loadDashboard(
       }) => ({
         ...s,
         gatewayId: g.id,
+        customerId: g.customer_id,
         branchId: siteOfGateway(scope, g),
       })),
   );
@@ -141,8 +143,8 @@ export async function loadDashboard(
       configMap.set(sid, {
         id: cfgs[0].id,
         sensorId: sid,
-        minTemp: belowMin?.threshold ?? 2,
-        maxTemp: aboveMax?.threshold ?? 8,
+        minTemp: belowMin?.threshold ?? DEFAULT_MIN_TEMP_C,
+        maxTemp: aboveMax?.threshold ?? DEFAULT_MAX_TEMP_C,
         emailRecipients: Array.isArray(cfgs[0].email_recipients) ? cfgs[0].email_recipients as string[] : [],
       });
     }
@@ -154,7 +156,7 @@ export async function loadDashboard(
     return {
       id: s.id,
       gatewayId: s.gatewayId,
-      customerId: customer.id,
+      customerId: s.customerId,
       name: s.name,
       status: sensorOnlineById.get(s.id) ? 'online' : 'offline',
       batteryLevel: s.battery_level ?? undefined,

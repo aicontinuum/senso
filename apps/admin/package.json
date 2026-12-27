@@ -10,7 +10,6 @@
     "check:datalog": "node --experimental-strip-types lib/ingest/datalog.check.ts"
   },
   "dependencies": {
-    "@senso/mock-data": "*",
     "@senso/recipients": "*",
     "@senso/security": "*",
     "@senso/status": "*",

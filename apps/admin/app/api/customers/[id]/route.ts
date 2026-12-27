@@ -26,15 +26,38 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       updatePayload.alert_recipients = result.value;
     }
 
-    const { data, error } = await ctx.admin
+    const { data: current, error: readError } = await ctx.admin
+      .from('customers')
+      .select('email, auth_user_id')
+      .eq('id', customerId)
+      .maybeSingle();
+    if (readError) throw new Error(`${readError.code} ${readError.message}`);
+    if (!current) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+
+    // The email is also the login. Changing one without the other left a
+    // customer signing in with an address nobody could see any more, so the
+    // login is moved first, and the row only once that has gone through.
+    const email = updatePayload.email as string;
+    if (current.auth_user_id && email !== current.email) {
+      const { error: authError } = await ctx.admin.auth.admin.updateUserById(current.auth_user_id, {
+        email,
+        email_confirm: true,
+      });
+      if (authError) {
+        if (authError.code === 'email_exists') {
+          throw new BillingInputError('Another account already uses that email.');
+        }
+        throw new Error(`${authError.code ?? ''} ${authError.message}`);
+      }
+    }
+
+    const { error } = await ctx.admin
       .from('customers')
       .update(updatePayload)
-      .eq('id', customerId)
-      .select('id')
-      .maybeSingle();
+      .eq('id', customerId);
     if (error) throw new Error(`${error.code} ${error.message}`);
-    if (!data) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
 
+    console.info(`[api] customer ${customerId} details updated by ${ctx.actorId}`);
     return NextResponse.json({ success: true });
   } catch (error) {
     return failureResponse('update customer', error);

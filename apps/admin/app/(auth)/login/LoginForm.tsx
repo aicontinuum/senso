@@ -14,10 +14,11 @@ export default function LoginForm() {
   const [loading, setLoading] = useState(false);
 
   // The server sends a signed-in non-admin back here with a reason in the
-  // URL. The message is read from it; the only effect is signing out.
+  // URL. The message is read from it; the only effect is signing out — of
+  // this site only, so a customer who wandered here keeps their own session.
   const notAdmin = searchParams.get('error') === 'not_admin';
   useEffect(() => {
-    if (notAdmin) createClient().auth.signOut();
+    if (notAdmin) createClient().auth.signOut({ scope: 'local' });
   }, [notAdmin]);
   const shownError = error || (notAdmin ? 'Your account does not have admin access.' : '');
 

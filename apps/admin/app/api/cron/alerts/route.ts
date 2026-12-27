@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { isValidRecipient } from '@senso/recipients';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { cronSecretOk } from '@/lib/cron-auth';
 import { ALERTS_JOB_KEY, JOB_SENDER } from '@/lib/constants';
@@ -9,7 +11,7 @@ import {
   PLATFORM_STATUS_COLUMNS,
   type PlatformStatusRow,
 } from '@/lib/platform-status';
-import { sendEmail, emailConfigured } from '@/lib/email/send';
+import { sendEmail, emailConfigured, type SendResult } from '@/lib/email/send';
 import { retry, describeError } from '@/lib/retry';
 import {
   alertEmailSubject,
@@ -191,6 +193,10 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
     return { ok: false, claimed: alerts.length, emailed: 0, failed: alerts.length, error: 'email_not_configured' };
   }
 
+  // A context read that fails throws: the run is recorded as failed, every
+  // claim's lease expires, and the next run tries again. Before 2026-12-27
+  // the errors were discarded, so a dropped `customers` read looked like
+  // customers with no recipients and the batch was marked sent unsent.
   const context = await loadContext(admin, alerts);
 
   // One email per customer per branch, listing everything open there. This is
@@ -200,58 +206,90 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
   // account list, and two such branches still get separate emails, each
   // naming its site.
   const byBranch = new Map<string, ClaimedAlert[]>();
+  const unresolved: string[] = [];
   for (const alert of alerts) {
     const branchId = context.branchIdByAlert.get(alert.id);
-    if (!branchId) continue;
+    if (!branchId) {
+      unresolved.push(alert.id);
+      continue;
+    }
     byBranch.set(branchId, [...(byBranch.get(branchId) ?? []), alert]);
+  }
+  // An alert whose sensor or config is gone cannot be delivered and would
+  // otherwise sit on an expiring lease, re-claimed every run in silence.
+  if (unresolved.length > 0) {
+    console.error('[alerts] alerts with no sensor to attribute them to', { ids: unresolved });
   }
 
   const sentIds: string[] = [];
   const failedIds: string[] = [];
 
+  // Each branch's alerts are marked as soon as its email is accepted, not at
+  // the end of the loop: a run cut short by the platform's timeout then
+  // loses at most the one email in flight, rather than re-sending every
+  // email that went before it when the leases expire.
+  const markSent = async (ids: string[]) => {
+    await retry('mark_alerts_notified', () => admin.rpc('mark_alerts_notified', { p_ids: ids }));
+    sentIds.push(...ids);
+  };
+
   for (const [branchId, customerAlerts] of byBranch) {
+    const alertIds = customerAlerts.map((a) => a.id);
     const branch = context.branches.get(branchId);
     const customerId = branch?.customer_id;
     const customer = customerId ? context.customers.get(customerId) : undefined;
-    const recipients = context.recipientsByBranch.get(branchId) ?? [];
+    // The lists are constrained in the database; the filter is the sender's
+    // own guarantee that nothing but a plain address ever reaches Resend.
+    const recipients = (context.recipientsByBranch.get(branchId) ?? []).filter(isValidRecipient);
 
     // No recipients is a configuration state, not a failure. Counting the send
     // stops it being retried every five minutes forever.
     if (!customer || recipients.length === 0) {
-      sentIds.push(...customerAlerts.map((a) => a.id));
+      await markSent(alertIds);
       continue;
     }
 
-    const lines: AlertLine[] = customerAlerts.map((alert) => ({
-      kind: alert.kind,
-      subject: context.subjectByAlert.get(alert.id) ?? 'Sensor',
-      deviceId: formatDevEui(context.hardwareIdByAlert.get(alert.id)),
-      reading: context.readingByAlert.get(alert.id) ?? null,
-      range: context.rangeByAlert.get(alert.id) ?? null,
-      triggeredAt: alert.triggered_at,
-      notifyCount: alert.notify_count,
-    }));
+    // One branch's failure must not stop the others: an email that cannot be
+    // built or sent releases its own alerts and the loop goes on.
+    let result: SendResult;
+    try {
+      const lines: AlertLine[] = customerAlerts.map((alert) => ({
+        kind: alert.kind,
+        subject: context.subjectByAlert.get(alert.id) ?? 'Sensor',
+        deviceId: formatDevEui(context.hardwareIdByAlert.get(alert.id)),
+        reading: context.readingByAlert.get(alert.id) ?? null,
+        range: context.rangeByAlert.get(alert.id) ?? null,
+        triggeredAt: alert.triggered_at,
+        notifyCount: alert.notify_count,
+      }));
 
-    const payload = {
-      customerName: customer.name,
-      // Named only when the customer has more than one branch to tell apart.
-      branchName: context.branchNameByAlert.get(customerAlerts[0].id) ?? null,
-      // Explicit, from the customer's own row. This process runs in UTC.
-      timezone: customer.timezone,
-      alerts: lines,
-      appUrl: process.env.CUSTOMER_APP_URL ?? 'https://sensoqa.com',
-    };
+      const payload = {
+        customerName: customer.name,
+        // Named only when the customer has more than one branch to tell apart.
+        branchName: context.branchNameByAlert.get(customerAlerts[0].id) ?? null,
+        // Explicit, from the customer's own row. This process runs in UTC.
+        timezone: customer.timezone,
+        alerts: lines,
+        appUrl: process.env.CUSTOMER_APP_URL ?? 'https://sensoqa.com',
+      };
 
-    const result = await sendEmail({
-      to: recipients,
-      subject: alertEmailSubject(lines, customer.name, payload.branchName),
-      text: alertEmailText(payload),
-      html: alertEmailHtml(payload),
-    });
+      result = await sendEmail({
+        to: recipients,
+        subject: alertEmailSubject(lines, customer.name, payload.branchName),
+        text: alertEmailText(payload),
+        html: alertEmailHtml(payload),
+        // The same alerts at the same reminder step are the same email: if
+        // Resend accepted it but the answer was lost, the retry is a no-op
+        // on their side instead of a second copy in the inbox.
+        idempotencyKey: notificationKey(customerAlerts),
+      });
+    } catch (error) {
+      console.error('[alerts] could not build the email for a branch', { branchId, error: describeError(error as Error) });
+      result = { ok: false, error: 'build_failed' };
+    }
 
-    const alertIds = customerAlerts.map((a) => a.id);
     if (result.ok) {
-      sentIds.push(...alertIds);
+      await markSent(alertIds);
     } else {
       failedIds.push(...alertIds);
     }
@@ -275,21 +313,23 @@ async function sendDueAlerts(admin: ReturnType<typeof createAdminClient>): Promi
 
   // Only successful sends advance the schedule. Failures release their lease so
   // the next run retries, rather than silently consuming a reminder.
-  //
-  // Retried, and this one matters more than the reads: a mark that is lost
-  // leaves a sent alert on a lease that expires in five minutes, after which
-  // the next run claims it again and the customer gets the same email twice.
-  if (sentIds.length > 0) {
-    await retry('mark_alerts_notified', () => admin.rpc('mark_alerts_notified', { p_ids: sentIds }));
-  }
-  if (failedIds.length > 0) {
-    await retry('release_alert_claims', () => admin.rpc('release_alert_claims', { p_ids: failedIds }));
+  const toRelease = [...failedIds, ...unresolved];
+  if (toRelease.length > 0) {
+    await retry('release_alert_claims', () => admin.rpc('release_alert_claims', { p_ids: toRelease }));
   }
 
   return {
     ok: true, claimed: alerts.length, emailed: sentIds.length, failed: failedIds.length,
+    ...(unresolved.length ? { unresolved: unresolved.length } : {}),
     ...(retried ? { retried } : {}),
   };
+}
+
+/** One key per (alerts, reminder step): the identity of an email, so a
+ *  repeat of the same send is recognised by the provider as the same send. */
+function notificationKey(alerts: ClaimedAlert[]): string {
+  const parts = alerts.map((a) => `${a.id}:${a.notify_count}`).sort().join('|');
+  return createHash('sha256').update(parts).digest('hex');
 }
 
 // ── Context lookup ──────────────────────────────────────────────────────────
@@ -305,14 +345,18 @@ async function loadContext(
   const readingIds = alerts.map((a) => a.reading_id).filter(Boolean) as string[];
   const directSensorIds = alerts.map((a) => a.sensor_id).filter(Boolean) as string[];
 
-  const [configsRes, readingsRes] = await Promise.all([
-    configIds.length
-      ? admin.from('alert_configs').select('id, sensor_id, type, threshold').in('id', configIds)
-      : Promise.resolve({ data: [] }),
-    readingIds.length
-      ? admin.from('readings').select('id, temperature').in('id', readingIds)
-      : Promise.resolve({ data: [] }),
-  ]);
+  // Every lookup is retried, and a lookup that still fails throws: the maps
+  // below must be complete or absent, never silently partial.
+  const configsRes = configIds.length
+    ? await retry('alert_configs read', () =>
+        admin.from('alert_configs').select('id, sensor_id, type, threshold').in('id', configIds))
+    : { data: [], error: null };
+  if (configsRes.error) throw new Error(`alert_configs read: ${describeError(configsRes.error)}`);
+  const readingsRes = readingIds.length
+    ? await retry('readings read', () =>
+        admin.from('readings').select('id, temperature').in('id', readingIds))
+    : { data: [], error: null };
+  if (readingsRes.error) throw new Error(`readings read: ${describeError(readingsRes.error)}`);
 
   const configs = new Map(
     ((configsRes.data ?? []) as { id: string; sensor_id: string; type: string; threshold: number }[])
@@ -324,15 +368,17 @@ async function loadContext(
   const sensorIds = [
     ...new Set([...directSensorIds, ...[...configs.values()].map((c) => c.sensor_id)]),
   ];
-  const { data: sensorRows } = sensorIds.length
-    ? await admin
-        .from('sensors')
-        .select('id, name, hardware_id, gateway_id, gateways!inner (customer_id, branch_id)')
-        .in('id', sensorIds)
-    : { data: [] };
+  const sensorsRes = sensorIds.length
+    ? await retry('sensors read', () =>
+        admin
+          .from('sensors')
+          .select('id, name, hardware_id, gateway_id, gateways!inner (customer_id, branch_id)')
+          .in('id', sensorIds))
+    : { data: [], error: null };
+  if (sensorsRes.error) throw new Error(`sensors read: ${describeError(sensorsRes.error)}`);
 
   const sensors = new Map(
-    ((sensorRows ?? []) as unknown as {
+    ((sensorsRes.data ?? []) as unknown as {
       id: string; name: string; hardware_id: string | null;
       gateways: { customer_id: string; branch_id: string };
     }[]).map((s) => [s.id, s]),
@@ -342,12 +388,18 @@ async function loadContext(
 
   // Every branch of every customer involved, not only the ones with alerts:
   // whether a branch is named in the email depends on how many the customer has.
-  const [{ data: customerRows }, { data: branchRows }] = customerIds.length
-    ? await Promise.all([
-        admin.from('customers').select('id, name, timezone, alert_recipients').in('id', customerIds),
-        admin.from('branches').select('id, customer_id, name, alert_recipients').in('customer_id', customerIds),
-      ])
-    : [{ data: [] }, { data: [] }];
+  const customersRes = customerIds.length
+    ? await retry('customers read', () =>
+        admin.from('customers').select('id, name, timezone, alert_recipients').in('id', customerIds))
+    : { data: [], error: null };
+  if (customersRes.error) throw new Error(`customers read: ${describeError(customersRes.error)}`);
+  const branchesRes = customerIds.length
+    ? await retry('branches read', () =>
+        admin.from('branches').select('id, customer_id, name, alert_recipients').in('customer_id', customerIds))
+    : { data: [], error: null };
+  if (branchesRes.error) throw new Error(`branches read: ${describeError(branchesRes.error)}`);
+  const customerRows = customersRes.data;
+  const branchRows = branchesRes.data;
 
   const customers = new Map(
     ((customerRows ?? []) as {

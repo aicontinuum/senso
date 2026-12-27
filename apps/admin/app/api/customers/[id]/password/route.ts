@@ -22,6 +22,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { error } = await ctx.admin.auth.admin.updateUserById(customer.auth_user_id, { password });
     if (error) throw new Error(`${error.code ?? ''} ${error.message}`);
 
+    // A new password means the old sessions are not wanted: whoever held
+    // one is signed out everywhere and must use the new credentials.
+    const { error: signOutError } = await ctx.admin.auth.admin.signOut(customer.auth_user_id, 'global');
+    if (signOutError) console.error('[api] could not end sessions after password change', { customerId, code: signOutError.code });
+
+    console.info(`[api] password set for customer ${customerId} by ${ctx.actorId}`);
     return NextResponse.json({ success: true });
   } catch (error) {
     return failureResponse('update password', error);

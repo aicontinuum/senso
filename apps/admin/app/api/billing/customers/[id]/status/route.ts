@@ -24,7 +24,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     const reason = requireText(body.reason, 'reason');
 
-    const { data: current, error: readError } = await admin.from('customers').select('status').eq('id', customerId).maybeSingle();
+    const { data: current, error: readError } = await admin.from('customers').select('status, auth_user_id').eq('id', customerId).maybeSingle();
     if (readError) throw new Error(readError.message);
     if (!current) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
     if (current.status === status) return NextResponse.json({ ok: true, unchanged: true });
@@ -34,6 +34,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       suspended_at: status === 'suspended' ? new Date().toISOString() : null,
     }).eq('id', customerId);
     ruleOrThrow(error);
+
+    // Suspended means signed out, now, not at the next page load: the
+    // sessions are revoked so a token already in hand stops working too.
+    if (status === 'suspended' && current.auth_user_id) {
+      const { error: signOutError } = await admin.auth.admin.signOut(current.auth_user_id, 'global');
+      if (signOutError) console.error('[api] could not end sessions on suspension', { customerId, code: signOutError.code });
+    }
 
     await recordBillingEvent(admin, {
       customerId, actorId, kind: EVENT_KIND.statusChange, field: 'status', oldValue: current.status, newValue: status, reason,

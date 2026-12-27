@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { Badge, Button, Card } from "@senso/ui";
 import { createClient } from "@/lib/supabase/server";
-import { rangeAt, type ThresholdVersion } from "@/lib/thresholds";
+import { rangeAt, DEFAULT_MIN_TEMP_C, DEFAULT_MAX_TEMP_C, type ThresholdVersion } from "@/lib/thresholds";
 import { requireCustomer } from "@/lib/supabase/get-customer";
 import { formatDateTimeLong, formatTemp } from "@/lib/temperature";
 import { alertEpisode } from "@/lib/alert-episode";
@@ -155,8 +155,8 @@ export default async function AlertDetailPage({
   const aboveMax = (allConfigs ?? []).find((c) => c.type === "max");
   // Falls back to the current value only where no version covers the trigger
   // instant, which can only happen for alerts predating the history backfill.
-  const minTemp = applied.min ?? belowMin?.threshold ?? 2;
-  const maxTemp = applied.max ?? aboveMax?.threshold ?? 8;
+  const minTemp = applied.min ?? belowMin?.threshold ?? DEFAULT_MIN_TEMP_C;
+  const maxTemp = applied.max ?? aboveMax?.threshold ?? DEFAULT_MAX_TEMP_C;
 
   // Readings from a little before the alert onwards. Ascending with a limit
   // takes the start of the episode rather than an arbitrary slice of it, and

@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isSensorOnline } from '@senso/status';
+import { DEFAULT_MIN_TEMP_C, DEFAULT_MAX_TEMP_C } from '@senso/thresholds';
 import { SensorSettingsClient } from './SensorSettingsClient';
 import { CommissioningPanel } from './CommissioningPanel';
 import { RecoveredReadingsCard } from '@/components/customers/RecoveredReadingsCard';
@@ -61,8 +62,8 @@ export default async function SensorSettingsPage({
           status: isSensorOnline(sensor.status, latestReading?.recorded_at) ? 'online' : 'offline',
           gatewayId: sensor.gateway_id,
           hardwareId: sensor.hardware_id ?? '',
-          minTemp: belowMin?.threshold ?? 2,
-          maxTemp: aboveMax?.threshold ?? 8,
+          minTemp: belowMin?.threshold ?? DEFAULT_MIN_TEMP_C,
+          maxTemp: aboveMax?.threshold ?? DEFAULT_MAX_TEMP_C,
         }}
         gateways={(gateways ?? []).map(g => ({ id: g.id, name: g.name ?? g.id }))}
       />

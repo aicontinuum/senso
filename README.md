@@ -50,7 +50,7 @@ packages/tokens      Design-system CSS, vendored verbatim — diff, don't hand-m
 packages/ui          App shell shared by both sites (AppShell, Sidebar, Header, Logo)
 packages/types       Shared TypeScript types
 packages/status      Freshness and battery rules used by both sites
-packages/mock-data   Pre-Supabase fixtures; still referenced in places
+packages/mock-data    Pre-Supabase fixtures; nothing imports it any more
 supabase/migrations  SQL, applied by hand — see below
 network-server/      ChirpStack VPS as-built, including the alert crontab
 ```
