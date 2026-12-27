@@ -89,22 +89,21 @@ export default async function AdminDashboardPage() {
     const configIds = (alertConfigs ?? []).map(c => c.id);
     const configToSensor = new Map((alertConfigs ?? []).map(c => [c.id, c.sensor_id]));
 
-    // Both kinds: threshold alerts point at a config, offline alerts at a sensor.
-    const alertFilter = [
-      configIds.length > 0 ? `alert_config_id.in.(${configIds.join(',')})` : null,
-      `sensor_id.in.(${allSensorIds.join(',')})`,
-    ].filter(Boolean).join(',');
-    const { data: recentLogs, error: logsError } = await admin
-      .from('alert_logs')
-      .select('alert_config_id, sensor_id')
-      .or(alertFilter)
-      .gte('triggered_at', since24h);
-    if (logsError) throw new Error(`alert_logs read: ${logsError.code} ${logsError.message}`);
+    // Temperature alerts only; offline alerts are connectivity, shown as
+    // sensors offline and sites dark, not folded into this number.
+    if (configIds.length > 0) {
+      const { data: recentLogs, error: logsError } = await admin
+        .from('alert_logs')
+        .select('alert_config_id')
+        .in('alert_config_id', configIds)
+        .gte('triggered_at', since24h);
+      if (logsError) throw new Error(`alert_logs read: ${logsError.code} ${logsError.message}`);
 
-    totalAlerts = (recentLogs ?? []).length;
-    for (const log of recentLogs ?? []) {
-      const sid = log.sensor_id ?? (log.alert_config_id ? configToSensor.get(log.alert_config_id) : undefined);
-      if (sid) alertsBySensorId.set(sid, (alertsBySensorId.get(sid) ?? 0) + 1);
+      totalAlerts = (recentLogs ?? []).length;
+      for (const log of recentLogs ?? []) {
+        const sid = configToSensor.get(log.alert_config_id);
+        if (sid) alertsBySensorId.set(sid, (alertsBySensorId.get(sid) ?? 0) + 1);
+      }
     }
   }
 

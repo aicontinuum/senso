@@ -241,8 +241,9 @@ logic), every finding verified by hand before anything was changed.
 - The admin dashboard, customer detail and sensor page ignored read
   errors and rendered every sensor offline on a dropped request. They now
   fail visibly instead.
-- Dashboard alert counts (both sites) counted only threshold alerts; a
-  site with seven silent fridges showed "Alerts: 0". Offline alerts count.
+- Dashboard alert counts were briefly changed to include offline alerts
+  and changed back on the owner's call: an offline alert is a connectivity
+  event, often a whole site at once, and would swamp the fridge number.
 
 **Database (migrations applied live via the Supabase MCP).**
 - Comments on "stopped reporting" alerts could never be saved: the three
