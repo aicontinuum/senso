@@ -131,9 +131,11 @@ tables keep their grants.
 Live and in production. Real readings since 2026-08-28. Email alerting proven.
 First restaurant deployment in progress with three sensors and one gateway.
 
-**Read `DEVLOG.md` from the top** — it is a running record of what was built, why,
-and what went wrong, most recent first. `TODO.md` holds everything still open,
-including items closed as deliberate decisions so they are not re-raised.
+**Read `DECISIONS.md` first** — the standing choices behind the code and the
+reasons, including the ones tried the other way and reverted. Then `DEVLOG.md`
+from the top: a running record of what was built, why, and what went wrong,
+most recent first. `TODO.md` holds everything still open, including items
+closed as deliberate decisions so they are not re-raised.
 
 Two open risks worth knowing on day one:
 
@@ -151,6 +153,7 @@ Two open risks worth knowing on day one:
 
 | File | What it is |
 |---|---|
+| `DECISIONS.md` | The standing decisions and why. Read before changing behaviour. |
 | `SENSO.md` | Project reference — business model, both sites, data model, vocabulary |
 | `CLAUDE.md` | Working rules for anyone (or anything) writing code here |
 | `DEVLOG.md` | What was built each session, and the reasoning. Most recent first. |
