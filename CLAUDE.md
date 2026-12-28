@@ -164,3 +164,5 @@ Do not build any of the following unless explicitly instructed:
 ## Project Reference
 
 See `SENSO.md` for full project context: business model, site architecture, data model, page list, and vocabulary.
+
+See `DECISIONS.md` before changing any behaviour. It records what was decided, why, and what was tried and reverted. Do not re-litigate a decision listed there; raise it with the owner instead.
