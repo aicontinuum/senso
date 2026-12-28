@@ -6,15 +6,14 @@ import { formatTemp, formatReadingTime, formatDateTimeLong } from "@/lib/tempera
 import {
   rangeAt,
   formatRange,
-  isOutOfRangeAt,
-  hasRange,
   thresholdSummary,
   type ThresholdVersion,
 } from "@/lib/thresholds";
+import { sustainedBreachIds, graceMs } from "@/lib/report-breaches";
 import { timezoneLabel } from "@/lib/timezones";
 import { formatDevEui } from "@/lib/deveui";
 import { commissionedNote, inServiceReadings } from "@/lib/commissioning";
-import type { AlertNote } from "@/lib/alert-comments";
+import { judgeReadings, type AlertNote } from "@/lib/alert-comments";
 import { REPORT_ALERT_LOOKBACK } from "@/lib/constants";
 import { ALL_BRANCHES, BRANCH_PARAM, hasBranches } from "@/lib/branches";
 import type { Site } from "@/lib/scope";
@@ -400,7 +399,7 @@ export function ReportClient({ customerName, branches, isGroup, sensors: allSens
     // document, and it carries them. Every cell goes through csvCell, so a
     // name or address typed by a customer can neither break the row nor be
     // read by a spreadsheet as a formula.
-    for (const { sensor, address, history, readings } of reportSensors) {
+    for (const { sensor, address, history, readings, notes } of reportSensors) {
       lines.push(csvRow(sensor.name));
       // Where the sensor is, for an extract that may span branches.
       if (sensor.branchName) lines.push(csvRow(`Branch: ${sensor.branchName}`));
@@ -414,11 +413,10 @@ export function ReportClient({ customerName, branches, isGroup, sensors: allSens
       const csvSummary = thresholdSummary(history, readings);
       if (csvSummary) lines.push(csvRow(csvSummary));
       lines.push(csvRow("Date / Time", "Temperature", "Range", "Status"));
+      const breaches = sustainedBreachIds(judgeReadings(readings, history), notes, graceMs(sensor.graceMinutes));
       for (const r of readings) {
         const applied = rangeAt(history, r.recordedAt);
-        const status = hasRange(applied)
-          ? (isOutOfRangeAt(r.temperature, applied) ? "Out of range" : "OK")
-          : "No limit set";
+        const status = breaches.has(r.id) ? "Out of range" : "";
         lines.push(csvRow(formatReadingTime(r.recordedAt, timezone), formatTemp(r.temperature), formatRange(applied), status));
       }
       lines.push("");

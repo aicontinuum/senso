@@ -3,6 +3,7 @@ import { requireCustomer } from "@/lib/supabase/get-customer";
 import { ReportClient } from "./ReportClient";
 import { hasBranches } from "@/lib/branches";
 import { loadScope, siteOfGateway } from "@/lib/scope";
+import { ALERT_GRACE_DEFAULT_MIN } from "@senso/status";
 
 export default async function ReportsPage() {
   const customer = await requireCustomer();
@@ -22,10 +23,16 @@ export default async function ReportsPage() {
   // retired has nothing to report and nothing to wait for, so it is not
   // listed: a sensor linked by mistake and unlinked again leaves no trace here.
   const scope = await loadScope(supabase, customer);
-  const { data: gateways } = await supabase
-    .from("gateways")
-    .select("customer_id, branch_id, sensors (id, name, hardware_id, decommissioned_at, commissioned_at, hidden_at)")
-    .in("customer_id", scope.customerIds);
+  const [{ data: gateways }, { data: graceRows }] = await Promise.all([
+    supabase
+      .from("gateways")
+      .select("customer_id, branch_id, sensors (id, name, hardware_id, decommissioned_at, commissioned_at, hidden_at)")
+      .in("customer_id", scope.customerIds),
+    // The grace period is per customer; a group report spans members, so
+    // each sensor carries its own owner's value.
+    supabase.from("customers").select("id, alert_grace_minutes").in("id", scope.customerIds),
+  ]);
+  const graceOf = new Map((graceRows ?? []).map((c) => [c.id, c.alert_grace_minutes as number]));
 
   // Sites: branches, or for an owner login the member accounts.
   const branches = scope.sites;
@@ -52,6 +59,7 @@ export default async function ReportsPage() {
         hardwareId: s.hardware_id,
         decommissionedAt: s.decommissioned_at,
         commissionedAt: s.commissioned_at,
+        graceMinutes: graceOf.get(g.customer_id) ?? ALERT_GRACE_DEFAULT_MIN,
       })),
   );
   // Within a branch the sensors in service come first and the retired ones

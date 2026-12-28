@@ -1,5 +1,6 @@
-import type { Range, ThresholdType } from "./thresholds";
-import { hasRange } from "./thresholds";
+import type { Range, ThresholdType, ThresholdVersion } from "./thresholds";
+import { hasRange, rangeAt } from "./thresholds";
+import type { JudgedReading } from "./report-breaches";
 
 // Matching a reading in a report back to the note a supervisor wrote about the
 // incident it belongs to.
@@ -70,4 +71,19 @@ export function commentForReading(
   }
 
   return best?.comment ?? null;
+}
+
+/**
+ * Readings as the report's breach rule sees them: each judged against the
+ * limits in force when it was taken. See `report-breaches.ts`.
+ */
+export function judgeReadings(
+  readings: { id: string; temperature: number; recordedAt: string }[],
+  history: ThresholdVersion[],
+): JudgedReading[] {
+  return readings.map((r) => ({
+    id: r.id,
+    recordedAt: r.recordedAt,
+    bound: breachedBound(r.temperature, rangeAt(history, r.recordedAt)),
+  }));
 }

@@ -1,9 +1,10 @@
 import { Badge } from "@senso/ui";
 import { formatTemp, formatReadingTime, formatDateTimeLong } from "@/lib/temperature";
-import { rangeAt, formatRange, isOutOfRangeAt, hasRange, thresholdSummary } from "@/lib/thresholds";
+import { rangeAt, formatRange, thresholdSummary } from "@/lib/thresholds";
+import { sustainedBreachIds, graceMs } from "@/lib/report-breaches";
 import { formatDevEui } from "@/lib/deveui";
 import { commissionedNote } from "@/lib/commissioning";
-import { commentForReading } from "@/lib/alert-comments";
+import { commentForReading, judgeReadings } from "@/lib/alert-comments";
 import { reportSubject, retiredNote, type ReportSensor } from "./report-model";
 
 interface ReportPreviewProps {
@@ -38,6 +39,7 @@ export function ReportPreview({
         const retired = retiredNote(sensor, timezone);
         const summary = thresholdSummary(history, readings);
         const deviceId = formatDevEui(sensor.hardwareId);
+        const breaches = sustainedBreachIds(judgeReadings(readings, history), notes, graceMs(sensor.graceMinutes));
         return (
           <div key={sensor.id} className={`mb-10 ${i > 0 ? "break-before-page" : ""}`}>
             <div className="mb-3">
@@ -79,8 +81,6 @@ export function ReportPreview({
                   <tbody>
                     {readings.map((r) => {
                       const applied = rangeAt(history, r.recordedAt);
-                      const known = hasRange(applied);
-                      const out = isOutOfRangeAt(r.temperature, applied);
                       const note = commentForReading(notes, r.temperature, applied, r.recordedAt);
                       return (
                         // Fixed-width values never wrap: on a narrow screen the
@@ -92,15 +92,11 @@ export function ReportPreview({
                           <td className={`${TD} font-mono`}>{formatTemp(r.temperature)}</td>
                           <td className={`${TD} font-mono text-muted-foreground`}>{formatRange(applied)}</td>
                           <td className={TD}>
-                            {/* Same badge vocabulary as the dashboard, so a
-                                breach looks the same everywhere it is shown. */}
-                            {!known ? (
-                              <Badge variant="offline" dot>No limit set</Badge>
-                            ) : out ? (
-                              <Badge variant="alert" dot>Out of range</Badge>
-                            ) : (
-                              <Badge variant="ok" dot>OK</Badge>
-                            )}
+                            {/* Only a sustained breach is named, in the same
+                                badge the dashboard uses; a row that is fine,
+                                or out for one interval, says nothing, so the
+                                rows that matter stand out. */}
+                            {breaches.has(r.id) && <Badge variant="alert" dot>Out of range</Badge>}
                           </td>
                           {/* React escapes this; the text is customer-typed. */}
                           <td className="py-1.5 text-muted-foreground">{note}</td>

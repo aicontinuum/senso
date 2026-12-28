@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "check:breaches": "node --experimental-strip-types lib/report-breaches.check.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "1.2.4",

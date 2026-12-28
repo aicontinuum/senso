@@ -1,15 +1,10 @@
 import { formatTemp, formatReadingTime, formatDateTimeLong } from "@/lib/temperature";
-import {
-  rangeAt,
-  formatRange,
-  isOutOfRangeAt,
-  hasRange,
-  thresholdSummary,
-} from "@/lib/thresholds";
+import { rangeAt, formatRange, thresholdSummary } from "@/lib/thresholds";
+import { sustainedBreachIds, graceMs } from "@/lib/report-breaches";
 import { timezoneLabel } from "@/lib/timezones";
 import { formatDevEui } from "@/lib/deveui";
 import { commissionedNote } from "@/lib/commissioning";
-import { commentForReading } from "@/lib/alert-comments";
+import { commentForReading, judgeReadings } from "@/lib/alert-comments";
 import { COMMENT_PDF_MAX_LINES } from "@/lib/constants";
 import { STATUS_TEXT_RGB, NEUTRAL_RGB } from "@/lib/status-colors";
 import { reportSubject, retiredNote, type ReportSensor } from "./report-model";
@@ -141,6 +136,7 @@ export async function buildReportPDF(
     y = drawTableHeader(y);
     doc.setFontSize(8);
     doc.setFont("helvetica", "normal");
+    const breaches = sustainedBreachIds(judgeReadings(readings, history), notes, graceMs(sensor.graceMinutes));
 
     for (const r of readings) {
       if (y > pageH - bottomMargin) {
@@ -150,21 +146,20 @@ export async function buildReportPDF(
         doc.setFont("helvetica", "normal");
       }
       const applied = rangeAt(history, r.recordedAt);
-      const known = hasRange(applied);
-      const out = isOutOfRangeAt(r.temperature, applied);
       doc.setTextColor(...NEUTRAL_RGB.secondary);
       doc.text(formatReadingTime(r.recordedAt, timezone), col1, y);
       doc.setTextColor(...NEUTRAL_RGB.primary);
       doc.text(formatTemp(r.temperature), col2, y);
       doc.setTextColor(...NEUTRAL_RGB.secondary);
       doc.text(formatRange(applied), col3, y);
-      // Same status tones the screen uses, so the exported record and the page
-      // an inspector is shown cannot disagree about what counts as a breach.
-      doc.setTextColor(
-        ...(!known ? STATUS_TEXT_RGB.offline : out ? STATUS_TEXT_RGB.alert : STATUS_TEXT_RGB.ok),
-      );
-      doc.text(known ? (out ? "Out of range" : "OK") : "No limit set", col4, y);
-      doc.setTextColor(...NEUTRAL_RGB.secondary);
+      // Same rule and tone the screen uses, so the exported record and the
+      // page an inspector is shown cannot disagree about what counts as a
+      // breach. A row that is not one carries no status at all.
+      if (breaches.has(r.id)) {
+        doc.setTextColor(...STATUS_TEXT_RGB.alert);
+        doc.text("Out of range", col4, y);
+        doc.setTextColor(...NEUTRAL_RGB.secondary);
+      }
       // A note repeats on every reading of its incident, so it is capped at two
       // lines: the full text is on the alert page, and a long note wrapping over
       // five lines on a hundred consecutive rows would bury the readings it is
