@@ -109,3 +109,8 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 /** The longest sensor name either site accepts; the database enforces the
  *  same (sensors_name_length, 20261227_customer_write_guards.sql). */
 export const SENSOR_NAME_MAX_LENGTH = 60;
+
+/** How long a threshold breach must last before the first email and before
+ *  a report calls it a breach: three reporting intervals. Per customer in
+ *  `customers.alert_grace_minutes`; this is the default and the fallback. */
+export const ALERT_GRACE_DEFAULT_MIN = 3 * (SENSOR_REPORT_INTERVAL_MS / 60_000);

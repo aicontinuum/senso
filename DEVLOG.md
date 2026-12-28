@@ -194,6 +194,26 @@ an outsider seeing nothing of the group, grants, the definer function.
 - Routes `POST /api/customers/[id]/members` and `DELETE …/members/[memberId]`,
   admin-only; the database's guards come back as 409 in their own words.
 
+## 2026-12-28 — Reports flag only sustained breaches
+
+The report judged every reading on its own: a green "OK" or a red "Out of
+range" per row, so one 15-minute door swing printed as a red line in a
+compliance document, exactly the noise the grace period removed from the
+emails a week earlier.
+
+Now the report uses the email's rule. A reading is "Out of range" only when
+it belongs to a run of consecutive out-of-range readings that lasted at
+least the customer's grace period (`customers.alert_grace_minutes`, carried
+per sensor so a group report spans members correctly). A run under way at
+the period start is measured from the alert that opened it, which
+`alert_logs` holds even when it falls before the period. The "OK" badge is
+gone, and so is "No limit set" per row (the Range column already shows a
+dash); a row that is not a breach shows its number and nothing else.
+Screen, PDF and CSV all take the rule from `lib/report-breaches.ts`, which
+has no runtime imports so `report-breaches.check.ts` runs it in plain Node
+(eleven cases). `ALERT_GRACE_DEFAULT_MIN` moved to `@senso/status` so both
+apps read one value.
+
 ## 2026-12-27 — Pre-onboarding review: reliability first, then security, then tidying
 
 Before the next customer goes live, the whole system was read against two

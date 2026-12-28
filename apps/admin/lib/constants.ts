@@ -87,5 +87,5 @@ export const JOB_INGEST = 'ingest';
  *  email goes out, per customer. The alert opens at once regardless. The
  *  default is three readings at the reporting interval; the ceiling matches
  *  the check constraint on customers.alert_grace_minutes. */
-export const ALERT_GRACE_DEFAULT_MIN = 3 * SENSOR_REPORTING_INTERVAL_MIN;
+export { ALERT_GRACE_DEFAULT_MIN } from '@senso/status';
 export const ALERT_GRACE_MAX_MIN = 240;

@@ -124,6 +124,19 @@ that says how the fridges are doing. Owner decision, 2026-12-27, after the
 tiles were briefly changed to count both. Offline sensors show on the cards,
 in "sensors offline" and "sites dark", and on the Alerts page.
 
+**The report flags only sustained breaches, and says nothing about the
+rest.** A reading is marked "Out of range" only when it belongs to a run of
+out-of-range readings that lasted at least the customer's grace period, the
+same rule as the emails, so the report and the inbox never disagree. A run
+already under way at the period start is measured from the alert that
+opened it. Rows that are fine, or out for one interval, carry no status at
+all: no "OK", no "No limit set"; the numbers stay exactly as recorded and
+the bad rows stand out. Owner decision, 2026-12-28. Where:
+`apps/customer/lib/report-breaches.ts`, with `report-breaches.check.ts`
+(`npm run check:breaches` in `apps/customer`).
+*Do not:* bring back per-reading verdicts, or judge a report by a rule the
+emails do not use.
+
 **Reminders at +30 minutes and +2 hours, then silence until it resolves.**
 Measured from `last_notified_at`, so a failed first email does not consume a
 reminder. No all-clear email, no quiet hours.

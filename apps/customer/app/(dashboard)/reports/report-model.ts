@@ -17,6 +17,10 @@ export type SensorShape = {
   decommissionedAt: string | null;
   /** Null means never installed — bench readings only, nothing reportable. */
   commissionedAt: string | null;
+  /** The owning customer's alert grace period: a run of out-of-range
+   *  readings shorter than this is not a breach on the report, as it is
+   *  not one in the emails. */
+  graceMinutes: number;
 };
 
 export type ReadingShape = { id: string; temperature: number; recordedAt: string };
